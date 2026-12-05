@@ -16,8 +16,20 @@ from sklearn.metrics.pairwise import cosine_similarity
 from realsource.cache import EmbeddingCache
 from realsource.config import Settings, settings
 from realsource.entities import compare_entities, extract_entities
-from realsource.models import EmbeddingBackend, ModelUnavailableError, NliBackend
-from realsource.scoring import classify_score, star_label, star_rating, weighted_score
+from realsource.models import (
+    EmbeddingBackend,
+    ModelUnavailableError,
+    NliBackend,
+    container_memory_mb,
+    minimum_memory_for_model,
+)
+from realsource.scoring import (
+    classify_score,
+    lexical_only_score,
+    star_label,
+    star_rating,
+    weighted_score,
+)
 
 
 @dataclass(frozen=True)
@@ -296,12 +308,29 @@ class ComparisonEngine:
             )
 
         lexical_score, shared_terms = self._lexical_similarity(normalized_a, normalized_b)
-        expanded_a, embedding_a, chunked_a = self._prepare_embeddings(
-            segments_a, model_name
+        semantic_enabled = container_memory_mb() >= minimum_memory_for_model(
+            model_name, self.settings
         )
-        expanded_b, embedding_b, chunked_b = self._prepare_embeddings(
-            segments_b, model_name
-        )
+        runtime_warning = None
+        if semantic_enabled:
+            expanded_a, embedding_a, chunked_a = self._prepare_embeddings(
+                segments_a, model_name
+            )
+            expanded_b, embedding_b, chunked_b = self._prepare_embeddings(
+                segments_b, model_name
+            )
+        else:
+            expanded_a, expanded_b = segments_a, segments_b
+            embedding_a = np.empty((0, 0), dtype=np.float32)
+            embedding_b = np.empty((0, 0), dtype=np.float32)
+            chunked_a = chunked_b = 0
+            available_memory = container_memory_mb()
+            required_memory = minimum_memory_for_model(model_name, self.settings)
+            runtime_warning = (
+                f"הדמיון הסמנטי לא הופעל: לשירות זמינים {available_memory} MB, "
+                f"ונדרשים לפחות {required_memory} MB למודל. הדוח מבוסס על השוואה "
+                "מילולית בלבד; אין להתייחס אליו כאל השוואה סמנטית."
+            )
         if len(expanded_a) + len(expanded_b) > self.settings.max_segments:
             raise ComparisonInputError(
                 f"Chunking creates more than {self.settings.max_segments} total segments. "
@@ -334,15 +363,22 @@ class ComparisonEngine:
                     lexical = float(lexical_matrix[index_a, index_b])
                     semantic = float(semantic_matrix[index_a, index_b])
                     pair_score = (
-                        self.settings.lexical_weight * lexical
-                        + self.settings.semantic_weight * semantic
-                    ) / (self.settings.lexical_weight + self.settings.semantic_weight)
+                        (
+                            self.settings.lexical_weight * lexical
+                            + self.settings.semantic_weight * semantic
+                        )
+                        / (self.settings.lexical_weight + self.settings.semantic_weight)
+                        if semantic_enabled
+                        else lexical
+                    )
                     pair = {
                         "date": date,
                         "source": self._segment_dict(expanded_a[index_a]),
                         "reference": self._segment_dict(expanded_b[index_b]),
                         "lexicalScore": round(lexical * 100, 1),
-                        "semanticScore": round(semantic * 100, 1),
+                        "semanticScore": (
+                            round(semantic * 100, 1) if semantic_enabled else None
+                        ),
                         "score": round(pair_score * 100, 1),
                         "_rawScore": pair_score,
                     }
@@ -366,12 +402,18 @@ class ComparisonEngine:
             else 0.0
         )
         semantic_scores = best_semantic_for_a + best_semantic_for_b
-        semantic_score = float(np.mean(semantic_scores)) if semantic_scores else 0.0
-        score = weighted_score(
-            lexical_score,
-            semantic_score,
-            coverage,
-            self.settings,
+        semantic_score = (
+            float(np.mean(semantic_scores)) if semantic_scores else 0.0
+        ) if semantic_enabled else None
+        score = (
+            weighted_score(
+                lexical_score,
+                semantic_score or 0.0,
+                coverage,
+                self.settings,
+            )
+            if semantic_enabled
+            else lexical_only_score(lexical_score, coverage, self.settings)
         )
         entities_a = extract_entities(normalized_a)
         entities_b = extract_entities(normalized_b)
@@ -397,9 +439,15 @@ class ComparisonEngine:
             "score": round(score * 100, 1),
             "stars": stars,
             "starLabel": star_label(stars),
+            "comparisonMode": (
+                "semantic_and_lexical" if semantic_enabled else "lexical_only"
+            ),
+            "runtimeWarning": runtime_warning,
             "category": category,
             "lexicalSimilarity": round(lexical_score * 100, 1),
-            "semanticSimilarity": round(semantic_score * 100, 1),
+            "semanticSimilarity": (
+                round(semantic_score * 100, 1) if semantic_score is not None else None
+            ),
             "coverage": round(coverage * 100, 1),
             "coverageThreshold": self.settings.coverage_threshold,
             "sharedTerms": shared_terms,
@@ -419,9 +467,16 @@ class ComparisonEngine:
             "nliEnabled": check_contradictions,
             "nliResults": nli_results,
             "disclaimer": (
-                "הציון משלב דמיון מילולי (TF-IDF) ודמיון סמנטי ממודל רב־לשוני מקומי, "
-                "אך אינו בדיקת אמת. דמיון גבוה אינו מוכיח הסכמה או הכלה; שני טקסטים "
-                "יכולים להיות דומים בנושא ואף לסתור זה את זה. חילוץ שמות וישויות הוא היוריסטי."
+                (
+                    "הציון משלב דמיון מילולי (TF-IDF) ודמיון סמנטי ממודל רב־לשוני מקומי, "
+                    "אך אינו בדיקת אמת. דמיון גבוה אינו מוכיח הסכמה או הכלה; שני טקסטים "
+                    "יכולים להיות דומים בנושא ואף לסתור זה את זה. חילוץ שמות וישויות הוא היוריסטי."
+                    if semantic_enabled
+                    else
+                    "ההשוואה מבוססת על דמיון מילולי בלבד ואינה מנתחת משמעות, "
+                    "הסכמה או סתירה. דמיון מילולי גבוה אינו מוכיח שהטענות זהות או נכונות. "
+                    "חילוץ שמות וישויות הוא היוריסטי."
+                )
             ),
         }
 

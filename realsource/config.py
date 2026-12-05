@@ -173,7 +173,7 @@ def load_settings() -> Settings:
             "DEFAULT_MINIMUM_MEMORY_MB", runtime.get("default_minimum_memory_mb", 450)
         ),
         onnx_minimum_memory_mb=_env_int(
-            "ONNX_MINIMUM_MEMORY_MB", runtime.get("onnx_minimum_memory_mb", 350)
+            "ONNX_MINIMUM_MEMORY_MB", runtime.get("onnx_minimum_memory_mb", 600)
         ),
         mpnet_minimum_memory_mb=_env_int(
             "MPNET_MINIMUM_MEMORY_MB", runtime.get("mpnet_minimum_memory_mb", 1800)

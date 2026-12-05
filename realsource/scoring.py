@@ -66,3 +66,14 @@ def weighted_score(
         + coverage * settings.coverage_weight
     )
     return max(0.0, min(1.0, result))
+
+
+def lexical_only_score(lexical: float, coverage: float, settings: Settings) -> float:
+    """Score lexical-only comparisons without penalizing unavailable semantics."""
+    weight_total = settings.lexical_weight + settings.coverage_weight
+    if weight_total <= 0:
+        return max(0.0, min(1.0, lexical))
+    result = (
+        lexical * settings.lexical_weight + coverage * settings.coverage_weight
+    ) / weight_total
+    return max(0.0, min(1.0, result))
