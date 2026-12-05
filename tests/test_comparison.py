@@ -21,6 +21,7 @@ from realsource.models import (
 from realsource.scoring import (
     CATEGORY_LABELS,
     classify_score,
+    lexical_only_score,
     star_label,
     star_rating,
     weighted_score,
@@ -275,11 +276,36 @@ def test_onnx_encode_batches_segments_to_limit_peak_memory(
     assert loaded_model is model
 
 
+def test_low_memory_uses_lexical_only_comparison(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    config = replace(
+        settings,
+        embedding_cache_path=tmp_path / "embeddings.sqlite3",
+        onnx_minimum_memory_mb=600,
+    )
+    backend = FakeEmbeddingBackend()
+    engine = ComparisonEngine(config, backend, FakeNliBackend())
+    monkeypatch.setattr("realsource.engine.container_memory_mb", lambda: 512)
+
+    report = engine.compare(
+        "הצעה אושרה ברוב של 12 קולות.",
+        "ההצעה התקבלה עם 12 קולות בעד.",
+    )
+
+    assert backend.encode_calls == 0
+    assert report["comparisonMode"] == "lexical_only"
+    assert report["semanticSimilarity"] is None
+    assert report["runtimeWarning"]
+    assert report["topPairs"][0]["semanticScore"] is None
+
+
 def test_star_score_and_category_mapping() -> None:
     config = replace(settings, lexical_weight=0.3, semantic_weight=0.5, coverage_weight=0.2)
     assert star_rating(0.5, (0.2, 0.35, 0.5, 0.65, 0.8)) == 3
     assert star_label(3) == "התאמה בינונית"
     assert weighted_score(1, 0.5, 0, config) == 0.55
+    assert lexical_only_score(1, 0, config) == 0.6
     assert classify_score(0.9, config, False) == CATEGORY_LABELS["same_topic_same_claim"]
     assert (
         classify_score(0.9, config, True)
