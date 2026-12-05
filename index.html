@@ -475,7 +475,7 @@
               (ללא אזור זמן זמין, ולא כהמרה ל־UTC). ניתן לקרוא ערוצים ציבוריים בלבד;
               החיפוש מוגבל ל־20 דפי תצוגה. הבקשה עוברת דרך Jina AI.
               השעה תוצג רק אם היא מופיעה בתצוגה הציבורית.
-              בדיקת הדמיון משווה את הפוסטים מול yediotnews25 באותם תאריכי פרסום.
+              בדיקת הדמיון משווה את הפוסטים מול amitsegal באותם תאריכי פרסום.
               הציון הוא דמיון מילולי בלבד ואינו מוכיח הסכמה, אמת או אמינות;
               חילוץ שמות וישויות נעשה באופן היוריסטי.
             </p>
@@ -1382,7 +1382,7 @@
         return {
           generatedAt: new Date().toISOString(),
           sourceChannel,
-          referenceChannel: "yediotnews25",
+          referenceChannel: "amitsegal",
           startDate,
           endDate,
           score: Number(score.toFixed(1)),
@@ -1609,9 +1609,9 @@
       async function checkTelegramReliability() {
         if (reliabilityButton.disabled || !fetchedTelegramPosts.length) return;
         const sourceChannel = normalizeTelegramChannel(telegramChannel.value);
-        if (sourceChannel === "yediotnews25") {
+        if (sourceChannel === "amitsegal") {
           reliabilityStatus.textContent =
-            "ערוץ ההשוואה הוא yediotnews25 עצמו. בחרו ערוץ אחר כדי להשוות מולו.";
+            "ערוץ ההשוואה הוא amitsegal עצמו. בחרו ערוץ אחר כדי להשוות מולו.";
           return;
         }
         const query = loadedTelegramQuery;
@@ -1626,14 +1626,14 @@
           return;
         }
         reliabilityButton.disabled = true;
-        reliabilityStatus.textContent = "טוענים פוסטים מערוץ ההשוואה yediotnews25...";
+        reliabilityStatus.textContent = "טוענים פוסטים מערוץ ההשוואה amitsegal...";
         reliabilityReportContainer.replaceChildren();
         reliabilityReportContainer.hidden = true;
         reportExports.hidden = true;
         latestReliabilityReport = null;
         try {
           const result = await fetchTelegramPostsInRange(
-            "yediotnews25",
+            "amitsegal",
             query.startDate,
             query.endDate,
             (message) => {
@@ -1649,7 +1649,7 @@
             throw new Error("הערוץ או טווח התאריכים השתנו במהלך ההשוואה. טענו מחדש את הפוסטים.");
           }
           if (!result.posts.length) {
-            throw new Error("לא נמצאו פוסטים בערוץ ההשוואה yediotnews25 בטווח התאריכים שנבחר.");
+            throw new Error("לא נמצאו פוסטים בערוץ ההשוואה amitsegal בטווח התאריכים שנבחר.");
           }
           const sourceChannel = normalizeTelegramChannel(telegramChannel.value);
           const report = compareTelegramPosts(
