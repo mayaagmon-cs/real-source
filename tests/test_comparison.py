@@ -16,6 +16,7 @@ from realsource.models import (
     ModelUnavailableError,
     NliBackend,
     OnnxEmbeddingModel,
+    OnnxTokenizer,
 )
 from realsource.scoring import (
     CATEGORY_LABELS,
@@ -97,6 +98,29 @@ class FakeOnnxSession:
                 dtype=np.float32,
             )
         ]
+
+
+class FakeTokenizersEncoding:
+    def __init__(self, ids: list[int]) -> None:
+        self.ids = ids
+        self.attention_mask = [1] * len(ids)
+        self.type_ids = [0] * len(ids)
+
+
+class FakeTokenizersBackend:
+    def encode(self, text: str, **kwargs: Any) -> FakeTokenizersEncoding:
+        return FakeTokenizersEncoding([1, 2] if kwargs.get("add_special_tokens") else [1])
+
+    def encode_batch(
+        self, texts: list[str], **kwargs: Any
+    ) -> list[FakeTokenizersEncoding]:
+        return [
+            FakeTokenizersEncoding([1, 2] if text else [1])
+            for text in texts
+        ]
+
+    def decode(self, token_ids: list[int], **kwargs: Any) -> str:
+        return "decoded"
 
 
 def build_engine(cache_path: Path) -> tuple[ComparisonEngine, FakeEmbeddingBackend]:
@@ -202,6 +226,53 @@ def test_onnx_embedding_limit_rejects_truncation() -> None:
 
     with pytest.raises(ModelUnavailableError, match="not truncated"):
         EmbeddingBackend._encode_onnx(model, ["first", "second"])
+
+
+def test_onnx_tokenizer_pads_fast_tokenizer_batches() -> None:
+    tokenizer = OnnxTokenizer(FakeTokenizersBackend(), pad_token_id=0)
+
+    encoded = tokenizer(
+        ["first", ""],
+        add_special_tokens=True,
+        padding=True,
+        truncation=False,
+        return_tensors="np",
+    )
+
+    np.testing.assert_array_equal(encoded["input_ids"], [[1, 2], [1, 0]])
+    np.testing.assert_array_equal(encoded["attention_mask"], [[1, 1], [1, 0]])
+    assert tokenizer.num_special_tokens_to_add() == 2
+    assert tokenizer.encode("first") == [1]
+
+
+def test_onnx_encode_batches_segments_to_limit_peak_memory(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    model = OnnxEmbeddingModel(
+        tokenizer=FakeOnnxTokenizer(),
+        session=FakeOnnxSession(),
+        max_seq_length=3,
+    )
+    backend = EmbeddingBackend(settings)
+    batch_sizes: list[int] = []
+
+    def fake_encode_onnx(
+        _model: OnnxEmbeddingModel, texts: list[str]
+    ) -> np.ndarray:
+        batch_sizes.append(len(texts))
+        return np.ones((len(texts), 2), dtype=np.float32)
+
+    monkeypatch.setattr(backend, "_load_model", lambda _model_name: model)
+    monkeypatch.setattr(backend, "_encode_onnx", fake_encode_onnx)
+
+    vectors, loaded_model = backend.encode(
+        [f"segment {index}" for index in range(9)],
+        "Xenova/multilingual-e5-small",
+    )
+
+    assert batch_sizes == [4, 4, 1]
+    assert vectors.shape == (9, 2)
+    assert loaded_model is model
 
 
 def test_star_score_and_category_mapping() -> None:
