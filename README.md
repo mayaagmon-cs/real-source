@@ -72,6 +72,9 @@ without a trailing slash, and publish that frontend change to GitHub Pages.
 
 Free instances have limited CPU and RAM, cold starts, and ephemeral storage. The
 model loads lazily on the first comparison, so the first request can take longer.
+ONNX inference processes at most four segments per batch and disables ONNX Runtime
+memory arenas to reduce peak RAM use on the Free instance. These measures reduce,
+but cannot eliminate, the chance of a restart on large comparisons.
 The SQLite and Hugging Face caches are lost when an ephemeral instance is replaced;
 use a persistent disk or paid plan if persistent caching is required. The API
 limits concurrent inference to one request per process and performs inference in

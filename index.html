@@ -1441,14 +1441,28 @@
             ? "ההשוואה הושלמה, אך פוסטים ישנים יותר עלולים להיות חסרים: החיפוש בערוץ ההשוואה הגיע למגבלת הדפים."
             : "ההשוואה הושלמה. הדירוג משקף דמיון מילולי וסמנטי ואינו קובע אמינות עובדתית.";
         } catch (error) {
-          reliabilityStatus.textContent =
-            error instanceof TypeError && contactingComparisonApi
-              ? "לא ניתן להתחבר לשירות ההשוואה. בדקו שה־API פועל, שכתובת השירות נכונה וש־CORS מאפשר את כתובת האתר."
-              : error instanceof TypeError
-                ? "לא ניתן לטעון את פוסטי Telegram. בדקו את החיבור לרשת ונסו שוב."
-                : error instanceof Error
-                  ? error.message
-                  : "אירעה שגיאה לא צפויה בהשוואה. נסו שוב.";
+          if (error instanceof TypeError && contactingComparisonApi) {
+            let apiIsHealthy = false;
+            try {
+              const healthResponse = await fetch(`${apiUrl}/healthz`, {
+                cache: "no-store",
+              });
+              apiIsHealthy = healthResponse.ok;
+            } catch {
+              apiIsHealthy = false;
+            }
+            reliabilityStatus.textContent = apiIsHealthy
+              ? "שירות ההשוואה נגיש, אך בקשת ההשוואה נותקה. ייתכן ששרת Render הופעל מחדש עקב מגבלת זיכרון. נסו שוב עם פחות פוסטים; אם זה חוזר, נדרשת התאמת משאבי השירות."
+              : "לא ניתן להתחבר לשירות ההשוואה. ייתכן שה־API אינו זמין או ששרת Render הופעל מחדש. בדקו את כתובת השירות ואת הגדרות CORS ונסו שוב בעוד רגע.";
+          } else if (error instanceof TypeError) {
+            reliabilityStatus.textContent =
+              "לא ניתן לטעון את פוסטי Telegram. בדקו את החיבור לרשת ונסו שוב.";
+          } else {
+            reliabilityStatus.textContent =
+              error instanceof Error
+                ? error.message
+                : "אירעה שגיאה לא צפויה בהשוואה. נסו שוב.";
+          }
         } finally {
           contradictionsCheckbox.disabled = false;
           reliabilityButton.disabled =
