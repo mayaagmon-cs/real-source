@@ -302,7 +302,7 @@ def test_low_memory_uses_lexical_only_comparison(
 
 def test_star_score_and_category_mapping() -> None:
     config = replace(settings, lexical_weight=0.3, semantic_weight=0.5, coverage_weight=0.2)
-    thresholds = (0.1, 0.2, 0.3, 0.5, 1.0)
+    thresholds = (0.1, 0.2, 0.3, 0.5)
     assert star_rating(0.05, thresholds) == 1
     assert star_rating(0.1, thresholds) == 1
     assert star_rating(0.11, thresholds) == 2
