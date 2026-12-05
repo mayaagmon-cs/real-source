@@ -127,6 +127,12 @@ class EmbeddingBackend:
         session_options = ort.SessionOptions()
         session_options.intra_op_num_threads = 1
         session_options.inter_op_num_threads = 1
+        session_options.execution_mode = ort.ExecutionMode.ORT_SEQUENTIAL
+        session_options.enable_mem_pattern = False
+        session_options.enable_cpu_mem_arena = False
+        session_options.graph_optimization_level = (
+            ort.GraphOptimizationLevel.ORT_ENABLE_BASIC
+        )
         session = ort.InferenceSession(
             model_path,
             sess_options=session_options,
@@ -150,7 +156,14 @@ class EmbeddingBackend:
         try:
             model_texts = [prefix + text for prefix, text in zip(prefixes, texts)]
             if isinstance(model, OnnxEmbeddingModel):
-                embeddings = self._encode_onnx(model, model_texts)
+                batch_size = 4
+                embeddings = np.concatenate(
+                    [
+                        self._encode_onnx(model, model_texts[offset : offset + batch_size])
+                        for offset in range(0, len(model_texts), batch_size)
+                    ],
+                    axis=0,
+                )
             else:
                 embeddings = model.encode(
                     model_texts,
