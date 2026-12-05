@@ -15,8 +15,10 @@ free, locally executed models; it does not require paid API keys.
 - The default embedding model is the int8 ONNX conversion
   `Xenova/multilingual-e5-small`, based on the MIT-licensed multilingual E5-small
   model. It runs with ONNX Runtime and avoids loading PyTorch for the default
-  Render Free configuration.
-- Other configured embedding models use Sentence-Transformers. In particular,
+  Render Free configuration. The default `requirements.txt` also avoids
+  installing PyTorch and its large CUDA dependencies.
+- Other configured embedding models and NLI use Sentence-Transformers, provided
+  separately in `requirements-models.txt`. In particular,
   MPNet remains available for a larger instance but is not suitable for the
   Render Free 512 MB memory limit.
 - NLI is optional and disabled by default. Enabling it requires `NLI_ENABLED=true`
@@ -73,8 +75,9 @@ model loads lazily on the first comparison, so the first request can take longer
 The SQLite and Hugging Face caches are lost when an ephemeral instance is replaced;
 use a persistent disk or paid plan if persistent caching is required. The API
 limits concurrent inference to one request per process and performs inference in
-a worker thread so the event loop remains responsive. For more demanding models or NLI, upgrade memory before changing `EMBEDDING_MODEL`,
-`MPNET_MODEL`, or `NLI_MODEL`. The default model runtime can be configured with
+a worker thread so the event loop remains responsive. For more demanding models or NLI, install the optional dependencies with
+`python -m pip install -r requirements-models.txt` and upgrade memory before
+changing `EMBEDDING_MODEL`, `MPNET_MODEL`, or `NLI_MODEL`. The default model runtime can be configured with
 `ONNX_MODEL`, `ONNX_MODEL_FILE`, `ONNX_MODEL_REVISION`, and
 `ONNX_MAX_SEQ_LENGTH`; non-ONNX model names are loaded through
 Sentence-Transformers.
