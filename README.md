@@ -14,9 +14,10 @@ free, locally executed models; it does not require paid API keys.
   Update `window.REAL_SOURCE_API_URL` after deploying the Render service.
 - The default embedding model is the int8 ONNX conversion
   `Xenova/multilingual-e5-small`, based on the MIT-licensed multilingual E5-small
-  model. It runs with ONNX Runtime and avoids loading PyTorch for the default
-  Render Free configuration. The default `requirements.txt` also avoids
-  installing PyTorch and its large CUDA dependencies.
+  model. It runs with ONNX Runtime and the lightweight `tokenizers` library,
+  avoiding Transformers and PyTorch imports for the default Render Free
+  configuration. The default `requirements.txt` avoids installing PyTorch and
+  its large CUDA dependencies.
 - Other configured embedding models and NLI use Sentence-Transformers, provided
   separately in `requirements-models.txt`. In particular,
   MPNet remains available for a larger instance but is not suitable for the
