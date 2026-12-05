@@ -119,7 +119,8 @@ def load_settings() -> Settings:
     star_thresholds = tuple(
         float(value)
         for value in os.getenv(
-            "STAR_THRESHOLDS", ",".join(map(str, scoring.get("stars", [0.2, 0.35, 0.5, 0.65, 0.8])))
+            "STAR_THRESHOLDS",
+            ",".join(map(str, scoring.get("stars", [0.1, 0.2, 0.3, 0.5, 1.0]))),
         ).split(",")
     )
     settings = Settings(
