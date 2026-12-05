@@ -471,13 +471,13 @@
               <button id="telegram-fetch" type="button">הצג</button>
             </div>
             <p class="telegram-note" id="telegram-note">
-              התאריכים מסוננים לפי תאריך הפרסום כפי שמוצג בתצוגה הציבורית של Telegram
-              (ללא אזור זמן זמין, ולא כהמרה ל־UTC). ניתן לקרוא ערוצים ציבוריים בלבד;
+              התאריכים והשעות נקראים מחותמת הזמן של Telegram ומסוננים לפי תאריך UTC
+              (ללא המרה לאזור הזמן המקומי). ניתן לקרוא ערוצים ציבוריים בלבד;
               החיפוש מוגבל ל־20 דפי תצוגה. הבקשה עוברת דרך Jina AI.
-              השעה תוצג רק אם היא מופיעה בתצוגה הציבורית.
-              בדיקת הדמיון משווה את הפוסטים מול amitsegal באותם תאריכי פרסום.
-              הציון הוא דמיון מילולי בלבד ואינו מוכיח הסכמה, אמת או אמינות;
-              חילוץ שמות וישויות נעשה באופן היוריסטי.
+              השעות מוצגות לפי חותמת הזמן של Telegram ב־UTC.
+              ההשוואה מתבצעת מול amitsegal באותם תאריכי פרסום באמצעות API ומודל סמנטי
+              רב־לשוני; התאריכים מושווים לפי רכיב התאריך ב־UTC.
+              דמיון גבוה אינו מוכיח הסכמה או אמת. חילוץ שמות וישויות הוא היוריסטי.
             </p>
             <p
               class="status telegram-status"
@@ -487,7 +487,11 @@
             ></p>
             <div class="telegram-posts" id="telegram-posts" aria-live="polite"></div>
             <div class="reliability-actions">
-              <button id="check-reliability" type="button" disabled>Check Reliability</button>
+              <button id="check-reliability" type="button" disabled>בדיקת התאמה</button>
+              <label>
+                <input id="check-contradictions" type="checkbox" />
+                בדיקת סתירות (NLI, אם השירות תומך)
+              </label>
               <p
                 class="status"
                 id="reliability-status"
@@ -538,6 +542,7 @@
       </p>
     </main>
 
+    <script src="api-config.js"></script>
     <script>
       const form = document.querySelector("#sorter");
       const source = document.querySelector("#source-text");
@@ -556,24 +561,13 @@
       const telegramStatus = document.querySelector("#telegram-status");
       const telegramPostsContainer = document.querySelector("#telegram-posts");
       const reliabilityButton = document.querySelector("#check-reliability");
+      const contradictionsCheckbox = document.querySelector("#check-contradictions");
       const reliabilityStatus = document.querySelector("#reliability-status");
       const reliabilityReportContainer = document.querySelector("#reliability-report");
       const reportExports = document.querySelector("#report-exports");
       const exportMarkdownButton = document.querySelector("#export-report-md");
       const exportJsonButton = document.querySelector("#export-report-json");
       const reliabilityConfig = {
-        wordNgramWeight: 0.7,
-        characterNgramWeight: 0.3,
-        coverageThreshold: 0.25,
-        similarityWeight: 0.7,
-        coverageWeight: 0.3,
-        starThresholds: [0.2, 0.35, 0.5, 0.65, 0.8],
-        classificationThresholds: {
-          unrelated: 0.2,
-          partiallyRelated: 0.4,
-          sameTopicWithDifferences: 0.65,
-          sameTopicSameClaim: 0.8,
-        },
         maxTelegramPages: 20,
         maxReportSegments: 20,
       };
@@ -760,6 +754,56 @@
       }
 
       function parseTelegramPreview(markdown, channel) {
+        if (/<html\b/i.test(markdown) && /tgme_widget_message/i.test(markdown)) {
+          const parsedDocument = new DOMParser().parseFromString(markdown, "text/html");
+          const posts = [];
+          for (const message of parsedDocument.querySelectorAll(
+            ".tgme_widget_message[data-post]",
+          )) {
+            const [postChannel, id] = (message.getAttribute("data-post") || "").split("/");
+            if (
+              postChannel?.toLowerCase() !== channel.toLowerCase() ||
+              !/^\d+$/.test(id || "")
+            ) {
+              continue;
+            }
+
+            const timestamp = message.querySelector(
+              ".tgme_widget_message_date time[datetime], time[datetime]",
+            );
+            const dateTime = timestamp?.getAttribute("datetime") || "";
+            const dateMatch = dateTime.match(
+              /^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2})(?::\d{2})?(?:Z|[+-]\d{2}:\d{2})$/,
+            );
+            if (!dateMatch || !isValidDateInput(dateMatch[1])) continue;
+
+            const textElement = message.querySelector(".tgme_widget_message_text");
+            const textContent = textElement?.cloneNode(true);
+            textContent?.querySelectorAll("br").forEach((lineBreak) => {
+              lineBreak.replaceWith("\n");
+            });
+            const text = cleanTelegramText(textContent?.textContent || "");
+            const hasMedia = Boolean(
+              message.querySelector(
+                ".tgme_widget_message_photo_wrap, .tgme_widget_message_video_player, " +
+                  ".tgme_widget_message_document, .tgme_widget_message_sticker, " +
+                  ".tgme_widget_message_poll, .tgme_widget_message_audio, " +
+                  ".tgme_widget_message_voice, .tgme_widget_message_roundvideo",
+              ),
+            );
+
+            posts.push({
+              id,
+              date: dateMatch[1],
+              time: dateMatch[2],
+              text,
+              hasMedia,
+              url: `https://t.me/${channel}/${id}`,
+            });
+          }
+          return posts;
+        }
+
         const body = markdown.includes("Markdown Content:")
           ? markdown.slice(markdown.indexOf("Markdown Content:") + "Markdown Content:".length)
           : markdown;
@@ -836,10 +880,10 @@
 
           const published = document.createElement("time");
           published.dateTime = post.time
-            ? `${post.date}T${post.time}:00`
+            ? `${post.date}T${post.time}:00Z`
             : post.date;
           published.textContent = post.time
-            ? `${post.date} · ${post.time} (כפי שמוצג ב־Telegram)`
+            ? `${post.date} · ${post.time} UTC`
             : `${post.date} · השעה לא זמינה בתצוגה הציבורית`;
           card.append(published);
 
@@ -872,6 +916,7 @@
         const timeout = window.setTimeout(() => controller.abort(), 45000);
         try {
           const response = await fetch(`https://r.jina.ai/${target.href}`, {
+            headers: { "X-Return-Format": "html" },
             signal: controller.signal,
           });
           if (!response.ok) {
@@ -919,7 +964,12 @@
           if (/channel was not found|private channel|not accessible|page not found/i.test(markdown)) {
             throw new Error(`הערוץ ${channel} לא נמצא, פרטי, או שאינו זמין לתצוגה ציבורית.`);
           }
-          if (!/URL Source:\s*https?:\/\/(?:www\.)?t\.me\//i.test(markdown)) {
+          const isTelegramHtml =
+            /<html\b/i.test(markdown) && /tgme_widget_message/i.test(markdown);
+          if (
+            !isTelegramHtml &&
+            !/URL Source:\s*https?:\/\/(?:www\.)?t\.me\//i.test(markdown)
+          ) {
             throw new Error(`שירות התצוגה לא החזיר עמוד תקין עבור ${channel}. בדקו את החיבור ונסו שוב.`);
           }
 
@@ -1040,378 +1090,6 @@
         }
       }
 
-      const hebrewStopWords = new Set([
-        "אבל", "או", "את", "אתה", "אתם", "אני", "אנחנו", "אשר", "גם", "היא",
-        "הוא", "הם", "הן", "זה", "זאת", "כי", "כל", "כן", "לא", "מה", "מי",
-        "עם", "על", "של", "שלו", "שלה", "שלהם", "שלנו", "שבו", "שלהן",
-      ]);
-
-      function splitComparisonSegments(posts) {
-        return posts.flatMap((post) =>
-          post.text
-            .split(/(?:[.!?؟]+[\s]+|\n+)/u)
-            .map((text) => text.trim())
-            .filter(Boolean)
-            .map((text, index) => ({
-              date: post.date,
-              url: post.url,
-              postId: post.id,
-              segmentIndex: index + 1,
-              text,
-            })),
-        );
-      }
-
-      function normalizeComparisonText(text) {
-        return text
-          .normalize("NFKC")
-          .toLocaleLowerCase()
-          .replace(/[״׳]/gu, '"')
-          .replace(/[^\p{L}\p{N}\s]/gu, " ")
-          .replace(/\s+/gu, " ")
-          .trim();
-      }
-
-      function createFeatureCounts(text) {
-        const normalized = normalizeComparisonText(text);
-        const words = normalized.match(/[\p{L}\p{N}]+/gu) || [];
-        const usefulWords = words.filter(
-          (word) => word.length > 1 && !hebrewStopWords.has(word),
-        );
-        const counts = new Map();
-        let wordFeatureCount = 0;
-        let charFeatureCount = 0;
-        const add = (key, weight) => {
-          counts.set(key, (counts.get(key) || 0) + weight);
-        };
-
-        for (let index = 0; index < usefulWords.length; index += 1) {
-          add(`w:${usefulWords[index]}`, 1);
-          wordFeatureCount += 1;
-          if (index + 1 < usefulWords.length) {
-            add(`w:${usefulWords[index]} ${usefulWords[index + 1]}`, 1);
-            wordFeatureCount += 1;
-          }
-        }
-
-        for (const word of usefulWords) {
-          const chars = Array.from(`^${word}$`);
-          for (let size = 3; size <= 5; size += 1) {
-            for (let index = 0; index + size <= chars.length; index += 1) {
-              add(`c:${chars.slice(index, index + size).join("")}`, 1);
-              charFeatureCount += 1;
-            }
-          }
-        }
-
-        for (const [feature, count] of counts) {
-          const total = feature.startsWith("w:")
-            ? wordFeatureCount
-            : charFeatureCount;
-          if (total) {
-            counts.set(
-              feature,
-              (count / total) *
-                (feature.startsWith("w:")
-                  ? reliabilityConfig.wordNgramWeight
-                  : reliabilityConfig.characterNgramWeight),
-            );
-          }
-        }
-        return counts;
-      }
-
-      function createTfidfVectors(segments) {
-        const featureCounts = segments.map((segment) =>
-          createFeatureCounts(segment.text),
-        );
-        const documentFrequency = new Map();
-        for (const counts of featureCounts) {
-          for (const feature of counts.keys()) {
-            documentFrequency.set(
-              feature,
-              (documentFrequency.get(feature) || 0) + 1,
-            );
-          }
-        }
-
-        return featureCounts.map((counts) => {
-          const vector = new Map();
-          let squaredNorm = 0;
-          for (const [feature, count] of counts) {
-            const inverseDocumentFrequency =
-              Math.log(
-                1 +
-                  (featureCounts.length + 1) /
-                    (documentFrequency.get(feature) + 1),
-              ) + 1;
-            const value = count * inverseDocumentFrequency;
-            vector.set(feature, value);
-            squaredNorm += value * value;
-          }
-          return {
-            values: vector,
-            norm: Math.sqrt(squaredNorm),
-          };
-        });
-      }
-
-      function cosineSimilarity(left, right) {
-        if (!left.norm || !right.norm) return 0;
-        let dotProduct = 0;
-        const [smaller, larger] =
-          left.values.size < right.values.size
-            ? [left.values, right.values]
-            : [right.values, left.values];
-        for (const [feature, value] of smaller) {
-          dotProduct += value * (larger.get(feature) || 0);
-        }
-        return Math.max(0, Math.min(1, dotProduct / (left.norm * right.norm)));
-      }
-
-      function extractComparisonEntities(posts) {
-        const text = posts.map((post) => post.text).join("\n");
-        const datePattern =
-          /\b(?:\d{4}-\d{1,2}-\d{1,2}|\d{1,2}[./-]\d{1,2}[./-]\d{2,4})\b|(?:ב?)(?:ינואר|פברואר|מרץ|אפריל|מאי|יוני|יולי|אוגוסט|ספטמבר|אוקטובר|נובמבר|דצמבר)\s+\d{1,2}/giu;
-        const dates = [...new Set(text.match(datePattern) || [])];
-        const textWithoutDates = text.replace(datePattern, " ");
-        const numbers = [
-          ...new Set(
-            (textWithoutDates.match(/(?:^|[^\p{L}\p{N}])\d+(?:[.,]\d+)*(?:%| אחוז)?/gu) || [])
-              .map((value) => value.trim().replace(/\s+/gu, " ")),
-          ),
-        ];
-        const names = new Set();
-        const hebrewNamePattern =
-          /(?:ראש הממשלה|נשיא(?:ת)?|ראש(?:ת)?|שר(?:ת)?|השר|השרה|יו״ר|יו"ר|ד״ר|ד"ר|מר|גב׳|גב'|מפקד|אלוף|גנרל)\s+([\p{Script=Hebrew}][\p{Script=Hebrew}'״׳-]*(?:\s+[\p{Script=Hebrew}][\p{Script=Hebrew}'״׳-]*){0,2})/gu;
-        const latinNamePattern = /\b[A-Z][a-z]+(?:\s+[A-Z][a-z]+){0,2}\b/g;
-        for (const match of text.matchAll(hebrewNamePattern)) {
-          names.add(match[1].trim());
-        }
-        for (const match of text.matchAll(latinNamePattern)) {
-          names.add(match[0].trim());
-        }
-        return {
-          dates: dates.sort(),
-          numbers: numbers.sort(),
-          names: [...names].sort(),
-        };
-      }
-
-      function compareEntityValues(sourceValues, referenceValues) {
-        const sourceSet = new Set(sourceValues);
-        const referenceSet = new Set(referenceValues);
-        return {
-          onlyInSource: [...sourceSet].filter((value) => !referenceSet.has(value)),
-          onlyInReference: [...referenceSet].filter((value) => !sourceSet.has(value)),
-        };
-      }
-
-      function extractSharedTerms(sourcePosts, referencePosts) {
-        const sourceCounts = new Map();
-        const referenceCounts = new Map();
-        const addWords = (posts, counts) => {
-          for (const post of posts) {
-            const words = normalizeComparisonText(post.text).match(/[\p{L}\p{N}]+/gu) || [];
-            for (const word of words) {
-              if (word.length > 1 && !hebrewStopWords.has(word)) {
-                counts.set(word, (counts.get(word) || 0) + 1);
-              }
-            }
-          }
-        };
-        addWords(sourcePosts, sourceCounts);
-        addWords(referencePosts, referenceCounts);
-        return [...sourceCounts.keys()]
-          .filter((word) => referenceCounts.has(word))
-          .map((word) => ({
-            term: word,
-            count: Math.min(sourceCounts.get(word), referenceCounts.get(word)),
-          }))
-          .sort((left, right) => right.count - left.count || left.term.localeCompare(right.term, "he"))
-          .slice(0, 10);
-      }
-
-      function classifyReliabilityScore(score, hasEntityDifferences) {
-        const thresholds = reliabilityConfig.classificationThresholds;
-        if (score >= thresholds.sameTopicSameClaim && !hasEntityDifferences) {
-          return "אותו נושא ואותה טענה";
-        }
-        if (score >= thresholds.sameTopicWithDifferences || hasEntityDifferences && score >= thresholds.partiallyRelated) {
-          return "אותו נושא עם הבדלים";
-        }
-        if (score >= thresholds.unrelated) return "קשור חלקית";
-        return "לא קשור";
-      }
-
-      function compareTelegramPosts(sourcePosts, referencePosts, sourceChannel, startDate, endDate) {
-        const sourceSegments = splitComparisonSegments(sourcePosts);
-        const referenceSegments = splitComparisonSegments(referencePosts);
-        if (!sourceSegments.length && !referenceSegments.length) {
-          throw new Error("לא נמצאו בפוסטים משפטים או פסקאות שניתן להשוות.");
-        }
-
-        const sourceByDate = new Map();
-        const referenceByDate = new Map();
-        const addToDate = (map, segment) => {
-          if (!map.has(segment.date)) map.set(segment.date, []);
-          map.get(segment.date).push(segment);
-        };
-        sourceSegments.forEach((segment) => addToDate(sourceByDate, segment));
-        referenceSegments.forEach((segment) => addToDate(referenceByDate, segment));
-
-        const allDates = [...new Set([...sourceByDate.keys(), ...referenceByDate.keys()])].sort();
-        const bestScores = [];
-        let coveredSegments = 0;
-        let totalSegments = 0;
-        const topPairs = [];
-        const unmatchedSource = [];
-        const unmatchedReference = [];
-
-        for (const date of allDates) {
-          const leftSegments = sourceByDate.get(date) || [];
-          const rightSegments = referenceByDate.get(date) || [];
-          if (!leftSegments.length) {
-            unmatchedReference.push(...rightSegments.map((segment) => ({
-              ...segment,
-              reason: `אין פוסטים מערוץ ${sourceChannel} בתאריך זה`,
-              bestScore: 0,
-            })));
-            bestScores.push(...rightSegments.map(() => 0));
-            totalSegments += rightSegments.length;
-            continue;
-          }
-          if (!rightSegments.length) {
-            unmatchedSource.push(...leftSegments.map((segment) => ({
-              ...segment,
-              reason: "לא נמצאו פוסטים בערוץ ההשוואה בתאריך זה",
-              bestScore: 0,
-            })));
-            bestScores.push(...leftSegments.map(() => 0));
-            totalSegments += leftSegments.length;
-            continue;
-          }
-
-          const vectors = createTfidfVectors([...leftSegments, ...rightSegments]);
-          const leftVectors = vectors.slice(0, leftSegments.length);
-          const rightVectors = vectors.slice(leftSegments.length);
-          const matrix = leftVectors.map((leftVector) =>
-            rightVectors.map((rightVector) => cosineSimilarity(leftVector, rightVector)),
-          );
-          const matchedPairs = new Map();
-
-          for (let leftIndex = 0; leftIndex < leftSegments.length; leftIndex += 1) {
-            let bestRightIndex = 0;
-            for (let rightIndex = 1; rightIndex < rightSegments.length; rightIndex += 1) {
-              if (matrix[leftIndex][rightIndex] > matrix[leftIndex][bestRightIndex]) {
-                bestRightIndex = rightIndex;
-              }
-            }
-            const score = matrix[leftIndex][bestRightIndex];
-            bestScores.push(score);
-            totalSegments += 1;
-            if (score >= reliabilityConfig.coverageThreshold) coveredSegments += 1;
-            const pairKey = `${leftIndex}:${bestRightIndex}`;
-            matchedPairs.set(pairKey, {
-              date,
-              source: leftSegments[leftIndex],
-              reference: rightSegments[bestRightIndex],
-              score,
-            });
-            if (score < reliabilityConfig.coverageThreshold) {
-              unmatchedSource.push({
-                ...leftSegments[leftIndex],
-                reason: "ההתאמה הטובה ביותר דומה במידה נמוכה",
-                bestScore: score,
-              });
-            }
-          }
-
-          for (let rightIndex = 0; rightIndex < rightSegments.length; rightIndex += 1) {
-            let bestLeftIndex = 0;
-            for (let leftIndex = 1; leftIndex < leftSegments.length; leftIndex += 1) {
-              if (matrix[leftIndex][rightIndex] > matrix[bestLeftIndex][rightIndex]) {
-                bestLeftIndex = leftIndex;
-              }
-            }
-            const score = matrix[bestLeftIndex][rightIndex];
-            bestScores.push(score);
-            totalSegments += 1;
-            if (score >= reliabilityConfig.coverageThreshold) coveredSegments += 1;
-            const pairKey = `${bestLeftIndex}:${rightIndex}`;
-            matchedPairs.set(pairKey, {
-              date,
-              source: leftSegments[bestLeftIndex],
-              reference: rightSegments[rightIndex],
-              score,
-            });
-            if (score < reliabilityConfig.coverageThreshold) {
-              unmatchedReference.push({
-                ...rightSegments[rightIndex],
-                reason: "ההתאמה הטובה ביותר דומה במידה נמוכה",
-                bestScore: score,
-              });
-            }
-          }
-          topPairs.push(...matchedPairs.values());
-        }
-
-        const averageBestSimilarity = bestScores.length
-          ? bestScores.reduce((sum, score) => sum + score, 0) / bestScores.length
-          : 0;
-        const coverage = totalSegments ? coveredSegments / totalSegments : 0;
-        const score =
-          (averageBestSimilarity * reliabilityConfig.similarityWeight +
-            coverage * reliabilityConfig.coverageWeight) *
-          100;
-        const sourceEntities = extractComparisonEntities(sourcePosts);
-        const referenceEntities = extractComparisonEntities(referencePosts);
-        const entityDifferences = {
-          numbers: compareEntityValues(sourceEntities.numbers, referenceEntities.numbers),
-          dates: compareEntityValues(sourceEntities.dates, referenceEntities.dates),
-          names: compareEntityValues(sourceEntities.names, referenceEntities.names),
-        };
-        const hasEntityDifferences = Object.values(entityDifferences).some(
-          (difference) =>
-            difference.onlyInSource.length || difference.onlyInReference.length,
-        );
-        const stars = reliabilityConfig.starThresholds.filter(
-          (threshold) => score / 100 >= threshold,
-        ).length;
-
-        return {
-          generatedAt: new Date().toISOString(),
-          sourceChannel,
-          referenceChannel: "amitsegal",
-          startDate,
-          endDate,
-          score: Number(score.toFixed(1)),
-          stars,
-          category: classifyReliabilityScore(score / 100, hasEntityDifferences),
-          averageBestSimilarity: Number((averageBestSimilarity * 100).toFixed(1)),
-          coverage: Number((coverage * 100).toFixed(1)),
-          coverageThreshold: reliabilityConfig.coverageThreshold,
-          sharedTerms: extractSharedTerms(sourcePosts, referencePosts),
-          topPairs: topPairs
-            .sort((left, right) => right.score - left.score)
-            .slice(0, 5)
-            .map((pair) => ({ ...pair, score: Number((pair.score * 100).toFixed(1)) })),
-          unmatchedSource: unmatchedSource.map((segment) => ({
-            ...segment,
-            bestScore: Number((segment.bestScore * 100).toFixed(1)),
-          })),
-          unmatchedReference: unmatchedReference.map((segment) => ({
-            ...segment,
-            bestScore: Number((segment.bestScore * 100).toFixed(1)),
-          })),
-          sourceSegmentCount: sourceSegments.length,
-          referenceSegmentCount: referenceSegments.length,
-          entityDifferences,
-          disclaimer:
-            "ההשוואה מבוססת על דמיון מילולי (TF-IDF של מילים, צירופי מילים ותווי עברית). דמיון גבוה אינו מוכיח הסכמה, הכלה או אמינות עובדתית; ייתכן ששני טקסטים דומים בנושא אך סותרים זה את זה. חילוץ שמות וישויות הוא היוריסטי.",
-        };
-      }
-
       function appendReportList(container, title, items, renderItem, emptyMessage) {
         const heading = document.createElement("h4");
         heading.textContent = title;
@@ -1439,7 +1117,7 @@
         reliabilityReportContainer.replaceChildren();
         reliabilityReportContainer.hidden = false;
         const title = document.createElement("h3");
-        title.textContent = "דוח השוואת דמיון מילולי";
+        title.textContent = "דוח השוואה סמנטית ומילולית";
         reliabilityReportContainer.append(title);
 
         const stars = document.createElement("p");
@@ -1450,14 +1128,14 @@
 
         const summary = document.createElement("p");
         summary.textContent =
-          `ציון דמיון: ${report.score}/100 · סיווג משוער לפי דמיון מילולי: ${report.category}. ` +
-          `דמיון ההתאמות הטובות ביותר: ${report.averageBestSimilarity}% · ` +
+          `ציון התאמה: ${report.score}/100 · סיווג: ${report.category}. ` +
+          `דמיון מילולי: ${report.lexicalSimilarity}% · דמיון סמנטי: ${report.semanticSimilarity}% · ` +
           `כיסוי מעל הסף (${Math.round(report.coverageThreshold * 100)}%): ${report.coverage}%.`;
         reliabilityReportContainer.append(summary);
         const starMeaning = document.createElement("p");
         starMeaning.textContent =
-          "פירוש הכוכבים: 1–2 = חפיפה מילולית נמוכה, 3–4 = חפיפה בינונית עד גבוהה, " +
-          "5 = חפיפה מילולית גבוהה מאוד. הכוכבים אינם מדד לאמת או לאמינות.";
+          `דירוג ההתאמה: ${report.stars} מתוך 5 — ${report.starLabel}. ` +
+          "הדירוג משקף דמיון בלבד ואינו קובע אם הטענות נכונות או אמינות.";
         reliabilityReportContainer.append(starMeaning);
 
         const terms = document.createElement("p");
@@ -1471,16 +1149,18 @@
           "חמשת מקטעי הטקסט הדומים ביותר",
           report.topPairs,
           (pair) =>
-            `${pair.date} · ${pair.score}% דמיון\nבערוץ שנבדק: ${excerpt(pair.source.text)}\n` +
-            `בערוץ ההשוואה: ${excerpt(pair.reference.text)}\n${pair.source.url} | ${pair.reference.url}`,
-          "לא נמצאו זוגות מקטעים שניתן ליישר.",
+            `${pair.date || "ללא תאריך"} · ${pair.score}% התאמה ` +
+            `(מילולי ${pair.lexicalScore}%, סמנטי ${pair.semanticScore}%)\n` +
+            `טקסט א׳: ${excerpt(pair.source.text)}\nטקסט ב׳: ${excerpt(pair.reference.text)}` +
+            `${pair.source.url || pair.reference.url ? `\n${pair.source.url || ""} | ${pair.reference.url || ""}` : ""}`,
+          "לא נמצאו זוגות מקטעים תואמים באותו תאריך.",
         );
         appendReportList(
           reliabilityReportContainer,
-          "מקטעים ללא התאמה טובה בערוץ שנבדק",
+          "מקטעים ללא התאמה טובה בטקסט א׳",
           report.unmatchedSource.slice(0, reliabilityConfig.maxReportSegments),
           (segment) =>
-            `${segment.date} · ${segment.bestScore}% · ${segment.reason}: ${excerpt(segment.text)}`,
+            `${segment.date || "ללא תאריך"} · ${segment.bestScore}% · ${segment.reason}: ${excerpt(segment.text)}`,
           "כל המקטעים מצאו התאמה מעל הסף.",
         );
         if (report.unmatchedSource.length > reliabilityConfig.maxReportSegments) {
@@ -1490,10 +1170,10 @@
         }
         appendReportList(
           reliabilityReportContainer,
-          "מקטעים ללא התאמה טובה בערוץ ההשוואה",
+          "מקטעים ללא התאמה טובה בטקסט ב׳",
           report.unmatchedReference.slice(0, reliabilityConfig.maxReportSegments),
           (segment) =>
-            `${segment.date} · ${segment.bestScore}% · ${segment.reason}: ${excerpt(segment.text)}`,
+            `${segment.date || "ללא תאריך"} · ${segment.bestScore}% · ${segment.reason}: ${excerpt(segment.text)}`,
           "כל המקטעים מצאו התאמה מעל הסף.",
         );
         if (report.unmatchedReference.length > reliabilityConfig.maxReportSegments) {
@@ -1509,10 +1189,10 @@
           ["names", "שמות וישויות שזוהו"],
         ]) {
           const difference = report.entityDifferences[type];
-          if (difference.onlyInSource.length || difference.onlyInReference.length) {
+          if (difference.only_in_a.length || difference.only_in_b.length) {
             entityLines.push(
-              `${label}: רק בערוץ שנבדק — ${difference.onlyInSource.join(", ") || "אין"}; ` +
-                `רק בערוץ ההשוואה — ${difference.onlyInReference.join(", ") || "אין"}`,
+              `${label}: רק בטקסט א׳ — ${difference.only_in_a.join(", ") || "אין"}; ` +
+                `רק בטקסט ב׳ — ${difference.only_in_b.join(", ") || "אין"}`,
             );
           }
         }
@@ -1524,6 +1204,23 @@
           "לא זוהו הבדלים לפי חילוץ הישויות היוריסטי.",
         );
 
+        if (report.nliResults.length) {
+          appendReportList(
+            reliabilityReportContainer,
+            "בדיקת הכלה, סתירה וניטרליות (NLI)",
+            report.nliResults,
+            (item) =>
+              `${item.date || "ללא תאריך"} · ${item.score}% · ${item.label}` +
+              `${item.chunked ? " · הטקסט חולק למקטעים כדי לעמוד במגבלת המודל" : ""}`,
+            "לא סווגו זוגות.",
+          );
+        }
+        if (report.chunkingWarning) {
+          const warning = document.createElement("p");
+          warning.className = "telegram-note";
+          warning.textContent = report.chunkingWarning;
+          reliabilityReportContainer.append(warning);
+        }
         const disclaimer = document.createElement("p");
         disclaimer.className = "telegram-note";
         disclaimer.textContent = report.disclaimer;
@@ -1535,21 +1232,22 @@
 
       function createMarkdownReport(report) {
         const lines = [
-          "# דוח השוואת דמיון מילולי",
+          "# דוח השוואת טקסטים",
           "",
-          `- ערוץ שנבדק: ${report.sourceChannel}`,
-          `- ערוץ השוואה: ${report.referenceChannel}`,
-          `- טווח תאריכים: ${report.startDate} עד ${report.endDate}`,
+          `- ערוץ שנבדק: ${report.sourceChannel || "טקסט א׳"}`,
+          `- ערוץ השוואה: ${report.referenceChannel || "טקסט ב׳"}`,
+          `- טווח תאריכים: ${report.startDate || "לא צוין"} עד ${report.endDate || "לא צוין"}`,
           `- ציון: ${report.score}/100`,
-          `- דירוג: ${"★".repeat(report.stars)}${"☆".repeat(5 - report.stars)} (${report.stars}/5)`,
-          `- סיווג משוער: ${report.category}`,
-          `- דמיון ממוצע של ההתאמות הטובות ביותר: ${report.averageBestSimilarity}%`,
+          `- דירוג: ${"★".repeat(report.stars)}${"☆".repeat(5 - report.stars)} (${report.stars}/5, ${report.starLabel})`,
+          `- סיווג: ${report.category}`,
+          `- דמיון מילולי: ${report.lexicalSimilarity}%`,
+          `- דמיון סמנטי: ${report.semanticSimilarity}%`,
           `- כיסוי מעל הסף: ${report.coverage}% (סף ${Math.round(report.coverageThreshold * 100)}%)`,
-          `- מספר מקטעים: ${report.sourceSegmentCount} בערוץ שנבדק, ${report.referenceSegmentCount} בערוץ ההשוואה`,
+          `- מספר מקטעים: ${report.sourceSegmentCount} בטקסט א׳, ${report.referenceSegmentCount} בטקסט ב׳`,
           "",
           "## מונחים משותפים",
           report.sharedTerms.length
-            ? report.sharedTerms.map((item) => `- ${item.term} (${item.count})`).join("\n")
+            ? report.sharedTerms.map((item) => `- ${item.term} (משקל ${item.weight})`).join("\n")
             : "- לא זוהו מונחים משותפים בולטים.",
           "",
           "## חמשת הזוגות הדומים ביותר",
@@ -1557,24 +1255,25 @@
             ? report.topPairs
                 .map(
                   (pair, index) =>
-                    `${index + 1}. **${pair.score}% · ${pair.date}**\n` +
-                    `   - ערוץ שנבדק: ${pair.source.text} (${pair.source.url})\n` +
-                    `   - ערוץ השוואה: ${pair.reference.text} (${pair.reference.url})`,
+                    `${index + 1}. **${pair.score}% · ${pair.date || "ללא תאריך"}** ` +
+                    `(מילולי ${pair.lexicalScore}%, סמנטי ${pair.semanticScore}%)\n` +
+                    `   - טקסט א׳: ${pair.source.text} (${pair.source.url || "ללא קישור"})\n` +
+                    `   - טקסט ב׳: ${pair.reference.text} (${pair.reference.url || "ללא קישור"})`,
                 )
                 .join("\n")
             : "- אין זוגות להצגה.",
           "",
-          "## מקטעים ללא התאמה טובה בערוץ שנבדק",
+          "## מקטעים ללא התאמה טובה בטקסט א׳",
           report.unmatchedSource.length
             ? report.unmatchedSource
-                .map((segment) => `- ${segment.date} · ${segment.bestScore}% · ${segment.reason}: ${segment.text}`)
+                .map((segment) => `- ${segment.date || "ללא תאריך"} · ${segment.bestScore}% · ${segment.reason}: ${segment.text}`)
                 .join("\n")
             : "- אין.",
           "",
-          "## מקטעים ללא התאמה טובה בערוץ ההשוואה",
+          "## מקטעים ללא התאמה טובה בטקסט ב׳",
           report.unmatchedReference.length
             ? report.unmatchedReference
-                .map((segment) => `- ${segment.date} · ${segment.bestScore}% · ${segment.reason}: ${segment.text}`)
+                .map((segment) => `- ${segment.date || "ללא תאריך"} · ${segment.bestScore}% · ${segment.reason}: ${segment.text}`)
                 .join("\n")
             : "- אין.",
           "",
@@ -1587,11 +1286,23 @@
         ]) {
           const difference = report.entityDifferences[type];
           lines.push(
-            `- ${label}: רק בערוץ שנבדק — ${difference.onlyInSource.join(", ") || "אין"}; ` +
-              `רק בערוץ ההשוואה — ${difference.onlyInReference.join(", ") || "אין"}`,
+            `- ${label}: רק בטקסט א׳ — ${difference.only_in_a.join(", ") || "אין"}; ` +
+              `רק בטקסט ב׳ — ${difference.only_in_b.join(", ") || "אין"}`,
+          );
+        }
+        if (report.nliResults.length) {
+          lines.push(
+            "",
+            "## בדיקת הכלה, סתירה וניטרליות (NLI)",
+            ...report.nliResults.map(
+              (item) =>
+                `- ${item.date || "ללא תאריך"} · ${item.score}% · ${item.label}` +
+                `${item.chunked ? " · הטקסט חולק למקטעים כדי לעמוד במגבלת המודל" : ""}`,
+            ),
           );
         }
         lines.push("", `> הערה: ${report.disclaimer}`);
+        if (report.chunkingWarning) lines.push("", `> הערת חלוקה: ${report.chunkingWarning}`);
         return lines.join("\n");
       }
 
@@ -1625,12 +1336,23 @@
           reliabilityStatus.textContent = "הערוץ או התאריכים השתנו. לחצו על „הצג” לפני ההשוואה.";
           return;
         }
+        const apiUrl =
+          typeof window.REAL_SOURCE_API_URL === "string"
+            ? window.REAL_SOURCE_API_URL.trim().replace(/\/+$/, "")
+            : "";
+        if (!apiUrl) {
+          reliabilityStatus.textContent =
+            "שירות ההשוואה עדיין לא הוגדר. לאחר פריסת שירות Render, יש להגדיר את REAL_SOURCE_API_URL בקובץ api-config.js.";
+          return;
+        }
         reliabilityButton.disabled = true;
+        contradictionsCheckbox.disabled = true;
         reliabilityStatus.textContent = "טוענים פוסטים מערוץ ההשוואה amitsegal...";
         reliabilityReportContainer.replaceChildren();
         reliabilityReportContainer.hidden = true;
         reportExports.hidden = true;
         latestReliabilityReport = null;
+        let contactingComparisonApi = false;
         try {
           const result = await fetchTelegramPostsInRange(
             "amitsegal",
@@ -1651,25 +1373,84 @@
           if (!result.posts.length) {
             throw new Error("לא נמצאו פוסטים בערוץ ההשוואה amitsegal בטווח התאריכים שנבחר.");
           }
-          const sourceChannel = normalizeTelegramChannel(telegramChannel.value);
-          const report = compareTelegramPosts(
-            fetchedTelegramPosts,
-            result.posts,
-            query.channel,
-            query.startDate,
-            query.endDate,
-          );
+          const sourcePosts = fetchedTelegramPosts.filter((post) => post.text.trim());
+          const referencePosts = result.posts.filter((post) => post.text.trim());
+          if (!sourcePosts.length || !referencePosts.length) {
+            throw new Error("לא נמצאו בפוסטים טקסטים קריאים להשוואה (ייתכן שמדובר בפוסטים הכוללים מדיה בלבד).");
+          }
+          reliabilityStatus.textContent = contradictionsCheckbox.checked
+            ? "משווים טקסטים במודל המקומי ומריצים בדיקת NLI..."
+            : "משווים טקסטים במודל המקומי...";
+          contactingComparisonApi = true;
+          const response = await fetch(`${apiUrl}/compare`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              text_a: sourcePosts.map((post) => post.text).join("\n\n"),
+              text_b: referencePosts.map((post) => post.text).join("\n\n"),
+              segments_a: sourcePosts.map((post) => ({
+                text: post.text,
+                date: post.date,
+                url: post.url,
+                post_id: post.id,
+              })),
+              segments_b: referencePosts.map((post) => ({
+                text: post.text,
+                date: post.date,
+                url: post.url,
+                post_id: post.id,
+              })),
+              check_contradictions: contradictionsCheckbox.checked,
+              source_channel: query.channel,
+              reference_channel: "amitsegal",
+              start_date: query.startDate,
+              end_date: query.endDate,
+            }),
+          });
+          let responseBody;
+          try {
+            responseBody = await response.json();
+          } catch {
+            throw new Error("שירות ההשוואה החזיר תשובה לא תקינה. בדקו את פריסת ה־API.");
+          }
+          if (!response.ok) {
+            const detail =
+              typeof responseBody?.detail === "string"
+                ? responseBody.detail
+                : `בקשת ההשוואה נכשלה (HTTP ${response.status}).`;
+            throw new Error(detail);
+          }
+          const report = responseBody?.report;
+          if (
+            !report ||
+            typeof report.score !== "number" ||
+            typeof report.starLabel !== "string"
+          ) {
+            throw new Error("שירות ההשוואה החזיר דוח חסר או לא תקין.");
+          }
+          if (
+            loadedTelegramQuery !== query ||
+            telegramStart.value !== query.startDate ||
+            telegramEnd.value !== query.endDate
+          ) {
+            throw new Error("הערוץ או טווח התאריכים השתנו במהלך ההשוואה. טענו מחדש את הפוסטים.");
+          }
           latestReliabilityReport = report;
           renderReliabilityReport(report);
           reliabilityStatus.textContent = result.reachedPageLimit
             ? "ההשוואה הושלמה, אך פוסטים ישנים יותר עלולים להיות חסרים: החיפוש בערוץ ההשוואה הגיע למגבלת הדפים."
-            : "ההשוואה הושלמה. הדירוג משקף דמיון מילולי בלבד.";
+            : "ההשוואה הושלמה. הדירוג משקף דמיון מילולי וסמנטי ואינו קובע אמינות עובדתית.";
         } catch (error) {
           reliabilityStatus.textContent =
-            error instanceof Error
-              ? error.message
-              : "אירעה שגיאה לא צפויה בהשוואה. נסו שוב.";
+            error instanceof TypeError && contactingComparisonApi
+              ? "לא ניתן להתחבר לשירות ההשוואה. בדקו שה־API פועל, שכתובת השירות נכונה וש־CORS מאפשר את כתובת האתר."
+              : error instanceof TypeError
+                ? "לא ניתן לטעון את פוסטי Telegram. בדקו את החיבור לרשת ונסו שוב."
+                : error instanceof Error
+                  ? error.message
+                  : "אירעה שגיאה לא צפויה בהשוואה. נסו שוב.";
         } finally {
+          contradictionsCheckbox.disabled = false;
           reliabilityButton.disabled =
             !fetchedTelegramPosts.length || loadedTelegramQuery !== query;
         }

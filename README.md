@@ -1,0 +1,138 @@
+# Real Source
+
+Real Source is a static Hebrew text utility hosted on GitHub Pages, with a separate
+Python API for multilingual lexical and semantic text comparison. The API uses
+free, locally executed models; it does not require paid API keys.
+
+## Architecture
+
+- `index.html` remains the GitHub Pages frontend and public Telegram preview reader.
+- `realsource/api.py` serves `/healthz` and `POST /compare`.
+- `config.json` controls model names, scoring weights, matching thresholds, and
+  segment limits. Environment variables override the deployment-sensitive values.
+- `api-config.js` contains the public API base URL used by the static frontend.
+  Update `window.REAL_SOURCE_API_URL` after deploying the Render service.
+- The default embedding model is the int8 ONNX conversion
+  `Xenova/multilingual-e5-small`, based on the MIT-licensed multilingual E5-small
+  model. It runs with ONNX Runtime and avoids loading PyTorch for the default
+  Render Free configuration.
+- Other configured embedding models use Sentence-Transformers. In particular,
+  MPNet remains available for a larger instance but is not suitable for the
+  Render Free 512 MB memory limit.
+- NLI is optional and disabled by default. Enabling it requires `NLI_ENABLED=true`
+  and an instance with enough memory for the configured cross-encoder.
+
+Telegram dates are compared as inclusive UTC calendar dates from the timestamp in
+each public post's Telegram HTML. The frontend requests HTML from Jina Reader
+because its Markdown output can omit post dates. The public preview may still omit
+posts or times. A high lexical or semantic score is not proof of agreement,
+entailment, factual accuracy, or reliability; entity extraction is heuristic.
+
+## Run locally
+
+Use Python 3.11. From PowerShell:
+
+```powershell
+py -3.11 -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install -r requirements.txt
+python -m uvicorn realsource.api:app --host 127.0.0.1 --port 8000
+```
+
+The model downloads from its public Hugging Face repository when first needed.
+Set `CACHE_DIR` to a writable directory to control the SQLite embedding cache and
+the Hugging Face model cache. Cached embeddings survive process restarts while the
+directory persists. The default ONNX model and tokenizer download from Hugging
+Face the first time they are needed.
+
+Example request:
+
+```powershell
+$body = @{
+  text_a = "הצעה אושרה ברוב של 12 קולות."
+  text_b = "ההצעה התקבלה עם 12 קולות בעד."
+  check_contradictions = $false
+} | ConvertTo-Json
+Invoke-RestMethod -Uri http://127.0.0.1:8000/compare -Method Post `
+  -ContentType "application/json" -Body $body
+```
+
+The frontend expects the deployed API to allow the GitHub Pages origin through
+`ALLOWED_ORIGINS` (comma-separated for multiple origins). Do not put secret tokens
+in the frontend; the current local-model API requires none.
+
+## Render deployment
+
+The root `render.yaml` describes a Render Free Python web service. Create the
+service from the repository and wait for its `/healthz` check to pass. Then set
+`window.REAL_SOURCE_API_URL` in `api-config.js` to the Render HTTPS base URL,
+without a trailing slash, and publish that frontend change to GitHub Pages.
+
+Free instances have limited CPU and RAM, cold starts, and ephemeral storage. The
+model loads lazily on the first comparison, so the first request can take longer.
+The SQLite and Hugging Face caches are lost when an ephemeral instance is replaced;
+use a persistent disk or paid plan if persistent caching is required. The API
+limits concurrent inference to one request per process and performs inference in
+a worker thread so the event loop remains responsive. For more demanding models or NLI, upgrade memory before changing `EMBEDDING_MODEL`,
+`MPNET_MODEL`, or `NLI_MODEL`. The default model runtime can be configured with
+`ONNX_MODEL`, `ONNX_MODEL_FILE`, `ONNX_MODEL_REVISION`, and
+`ONNX_MAX_SEQ_LENGTH`; non-ONNX model names are loaded through
+Sentence-Transformers.
+
+## Compare files and export reports
+
+Provide two UTF-8 files. The CLI prints a Hebrew report and writes both Markdown
+and JSON files under `reports/` by default:
+
+```powershell
+python compare.py --text-a source.txt --text-b reference.txt
+python compare.py --text-a source.txt --text-b reference.txt --nli
+python compare.py --text-a source.txt --text-b reference.txt `
+  --model sentence-transformers/paraphrase-multilingual-mpnet-base-v2 `
+  --output-dir reports --name election-coverage
+```
+
+`--nli` and `--check-contradictions` are aliases. NLI must also be enabled in the
+server environment and may not fit on the Free instance.
+
+The API request accepts `text_a`, `text_b`, optional sentence/post arrays named
+`segments_a` and `segments_b` (each segment may include `date`, `url`, and
+`post_id`), `check_contradictions`, and an optional configured `embedding_model`.
+The response contains the weighted score, five-star rating, Hebrew category,
+TF-IDF and semantic scores, coverage, top aligned segments, unmatched segments,
+entity differences, optional NLI labels, and the disclaimer.
+Star labels are discrete and explicit: התאמה נמוכה מאוד, התאמה נמוכה,
+התאמה בינונית, התאמה גבוהה, and התאמה גבוהה מאוד.
+
+## Calibration
+
+Create a UTF-8 CSV with the exact columns `text_a,text_b,label`. Labels may be the
+category identifiers (`same_topic_same_claim`, `same_topic_with_differences`,
+`partially_related`, `unrelated`) or their Hebrew display labels:
+
+```csv
+text_a,text_b,label
+"הצעה אושרה ב-12 קולות","ההצעה התקבלה עם 12 תומכים",same_topic_same_claim
+"הדיון יתקיים ביום שני","הדיון נדחה ליום שלישי",same_topic_with_differences
+```
+
+Run:
+
+```powershell
+python calibrate.py labeled_pairs.csv
+```
+
+Calibration runs the configured local model for each pair, reports category score
+distributions, searches normalized weights in 0.1 increments, and suggests
+threshold boundaries when adjacent categories have examples. Treat the results as
+guidance only; evaluate proposed changes on a separate, representative labeled
+sample before updating `config.json`.
+
+## Tests
+
+```powershell
+python -m pytest
+```
+
+Core tests use deterministic fake embedding backends and do not download models.
+The runtime dependencies are listed in `requirements.txt`.

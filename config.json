@@ -1,0 +1,43 @@
+{
+  "models": {
+    "embedding": "Xenova/multilingual-e5-small",
+    "onnx_model": "Xenova/multilingual-e5-small",
+    "onnx_model_file": "onnx/model_int8.onnx",
+    "onnx_revision": "761b726dd34fb83930e26aab4e9ac3899aa1fa78",
+    "onnx_max_seq_length": 256,
+    "mpnet_alternative": "sentence-transformers/paraphrase-multilingual-mpnet-base-v2",
+    "nli": "MoritzLaurer/multilingual-MiniLMv2-L6-mnli-xnli"
+  },
+  "scoring": {
+    "lexical_weight": 0.3,
+    "semantic_weight": 0.5,
+    "coverage_weight": 0.2,
+    "coverage_threshold": 0.55,
+    "classification": {
+      "unrelated": 0.2,
+      "partially_related": 0.4,
+      "same_topic_with_differences": 0.65,
+      "same_topic_same_claim": 0.82
+    },
+    "stars": [0.2, 0.35, 0.5, 0.65, 0.8]
+  },
+  "processing": {
+    "word_ngram_range": [1, 2],
+    "char_ngram_range": [3, 5],
+    "top_terms": 10,
+    "top_pairs": 5,
+    "max_segments": 1000,
+    "max_text_characters": 200000,
+    "max_nli_pairs": 5,
+    "low_match_limit": 50,
+    "sentence_overlap_tokens": 0
+  },
+  "runtime": {
+    "default_minimum_memory_mb": 450,
+    "onnx_minimum_memory_mb": 350,
+    "mpnet_minimum_memory_mb": 1800,
+    "nli_minimum_memory_mb": 1400,
+    "embedding_cache_path": ".cache/embeddings.sqlite3",
+    "model_cache_path": ".cache/huggingface"
+  }
+}

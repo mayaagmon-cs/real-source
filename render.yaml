@@ -1,0 +1,21 @@
+services:
+  - type: web
+    name: real-source-compare
+    runtime: python
+    plan: free
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn realsource.api:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /healthz
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.11.9
+      - key: ALLOWED_ORIGINS
+        value: https://mayaagmon-cs.github.io
+      - key: EMBEDDING_MODEL
+        value: Xenova/multilingual-e5-small
+      - key: NLI_ENABLED
+        value: "false"
+      - key: MAX_TEXT_CHARACTERS
+        value: "200000"
+      - key: HF_HOME
+        value: .cache/huggingface
