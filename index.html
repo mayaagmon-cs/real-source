@@ -475,8 +475,9 @@
               (ללא המרה לאזור הזמן המקומי). ניתן לקרוא ערוצים ציבוריים בלבד;
               החיפוש מוגבל ל־20 דפי תצוגה. הבקשה עוברת דרך Jina AI.
               השעות מוצגות לפי חותמת הזמן של Telegram ב־UTC.
-              ההשוואה מתבצעת מול amitsegal באותם תאריכי פרסום באמצעות API ומודל סמנטי
-              רב־לשוני; התאריכים מושווים לפי רכיב התאריך ב־UTC.
+              ההשוואה מתבצעת מול amitsegal באותם תאריכי פרסום באמצעות API;
+              התאריכים מושווים לפי רכיב התאריך ב־UTC. אם אין לשירות מספיק זיכרון,
+              הדוח יציין שההשוואה מילולית בלבד ולא סמנטית.
               דמיון גבוה אינו מוכיח הסכמה או אמת. חילוץ שמות וישויות הוא היוריסטי.
             </p>
             <p
@@ -1117,7 +1118,10 @@
         reliabilityReportContainer.replaceChildren();
         reliabilityReportContainer.hidden = false;
         const title = document.createElement("h3");
-        title.textContent = "דוח השוואה סמנטית ומילולית";
+        title.textContent =
+          report.comparisonMode === "lexical_only"
+            ? "דוח השוואה מילולית בלבד"
+            : "דוח השוואה סמנטית ומילולית";
         reliabilityReportContainer.append(title);
 
         const stars = document.createElement("p");
@@ -1127,11 +1131,21 @@
         reliabilityReportContainer.append(stars);
 
         const summary = document.createElement("p");
+        const semanticSimilarity =
+          typeof report.semanticSimilarity === "number"
+            ? `${report.semanticSimilarity}%`
+            : "לא חושב (השוואה מילולית בלבד)";
         summary.textContent =
           `ציון התאמה: ${report.score}/100 · סיווג: ${report.category}. ` +
-          `דמיון מילולי: ${report.lexicalSimilarity}% · דמיון סמנטי: ${report.semanticSimilarity}% · ` +
+          `דמיון מילולי: ${report.lexicalSimilarity}% · דמיון סמנטי: ${semanticSimilarity} · ` +
           `כיסוי מעל הסף (${Math.round(report.coverageThreshold * 100)}%): ${report.coverage}%.`;
         reliabilityReportContainer.append(summary);
+        if (report.runtimeWarning) {
+          const warning = document.createElement("p");
+          warning.className = "telegram-note";
+          warning.textContent = report.runtimeWarning;
+          reliabilityReportContainer.append(warning);
+        }
         const starMeaning = document.createElement("p");
         starMeaning.textContent =
           `דירוג ההתאמה: ${report.stars} מתוך 5 — ${report.starLabel}. ` +
@@ -1148,11 +1162,18 @@
           reliabilityReportContainer,
           "חמשת מקטעי הטקסט הדומים ביותר",
           report.topPairs,
-          (pair) =>
-            `${pair.date || "ללא תאריך"} · ${pair.score}% התאמה ` +
-            `(מילולי ${pair.lexicalScore}%, סמנטי ${pair.semanticScore}%)\n` +
-            `טקסט א׳: ${excerpt(pair.source.text)}\nטקסט ב׳: ${excerpt(pair.reference.text)}` +
-            `${pair.source.url || pair.reference.url ? `\n${pair.source.url || ""} | ${pair.reference.url || ""}` : ""}`,
+          (pair) => {
+            const semanticLabel =
+              typeof pair.semanticScore === "number"
+                ? `סמנטי ${pair.semanticScore}%`
+                : "ללא ניתוח סמנטי";
+            return (
+              `${pair.date || "ללא תאריך"} · ${pair.score}% התאמה ` +
+              `(מילולי ${pair.lexicalScore}%, ${semanticLabel})\n` +
+              `טקסט א׳: ${excerpt(pair.source.text)}\nטקסט ב׳: ${excerpt(pair.reference.text)}` +
+              `${pair.source.url || pair.reference.url ? `\n${pair.source.url || ""} | ${pair.reference.url || ""}` : ""}`
+            );
+          },
           "לא נמצאו זוגות מקטעים תואמים באותו תאריך.",
         );
         appendReportList(
@@ -1241,7 +1262,7 @@
           `- דירוג: ${"★".repeat(report.stars)}${"☆".repeat(5 - report.stars)} (${report.stars}/5, ${report.starLabel})`,
           `- סיווג: ${report.category}`,
           `- דמיון מילולי: ${report.lexicalSimilarity}%`,
-          `- דמיון סמנטי: ${report.semanticSimilarity}%`,
+          `- דמיון סמנטי: ${typeof report.semanticSimilarity === "number" ? `${report.semanticSimilarity}%` : "לא חושב (השוואה מילולית בלבד)"}`,
           `- כיסוי מעל הסף: ${report.coverage}% (סף ${Math.round(report.coverageThreshold * 100)}%)`,
           `- מספר מקטעים: ${report.sourceSegmentCount} בטקסט א׳, ${report.referenceSegmentCount} בטקסט ב׳`,
           "",
@@ -1256,7 +1277,11 @@
                 .map(
                   (pair, index) =>
                     `${index + 1}. **${pair.score}% · ${pair.date || "ללא תאריך"}** ` +
-                    `(מילולי ${pair.lexicalScore}%, סמנטי ${pair.semanticScore}%)\n` +
+                    `(מילולי ${pair.lexicalScore}%, ${
+                      typeof pair.semanticScore === "number"
+                        ? `סמנטי ${pair.semanticScore}%`
+                        : "ללא ניתוח סמנטי"
+                    })\n` +
                     `   - טקסט א׳: ${pair.source.text} (${pair.source.url || "ללא קישור"})\n` +
                     `   - טקסט ב׳: ${pair.reference.text} (${pair.reference.url || "ללא קישור"})`,
                 )
@@ -1279,6 +1304,9 @@
           "",
           "## הבדלים במספרים, תאריכים ושמות",
         ];
+        if (report.runtimeWarning) {
+          lines.splice(12, 0, `- הערת שירות: ${report.runtimeWarning}`);
+        }
         for (const [type, label] of [
           ["numbers", "מספרים"],
           ["dates", "תאריכים"],

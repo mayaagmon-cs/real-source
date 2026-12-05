@@ -72,10 +72,12 @@ service from the repository and wait for its `/healthz` check to pass. Then set
 without a trailing slash, and publish that frontend change to GitHub Pages.
 
 Free instances have limited CPU and RAM, cold starts, and ephemeral storage. The
-model loads lazily on the first comparison, so the first request can take longer.
+semantic model is only loaded when the instance meets its configured memory
+minimum. On a Render Free instance (512 MB), comparisons automatically use a
+clearly labeled lexical-only mode instead of attempting to load the model and
+restarting the service. That mode does not analyze meaning or contradictions.
 ONNX inference processes at most four segments per batch and disables ONNX Runtime
-memory arenas to reduce peak RAM use on the Free instance. These measures reduce,
-but cannot eliminate, the chance of a restart on large comparisons.
+memory arenas to reduce peak RAM use when semantic inference is available.
 The SQLite and Hugging Face caches are lost when an ephemeral instance is replaced;
 use a persistent disk or paid plan if persistent caching is required. The API
 limits concurrent inference to one request per process and performs inference in

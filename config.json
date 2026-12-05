@@ -34,7 +34,7 @@
   },
   "runtime": {
     "default_minimum_memory_mb": 450,
-    "onnx_minimum_memory_mb": 350,
+    "onnx_minimum_memory_mb": 600,
     "mpnet_minimum_memory_mb": 1800,
     "nli_minimum_memory_mb": 1400,
     "embedding_cache_path": ".cache/embeddings.sqlite3",
