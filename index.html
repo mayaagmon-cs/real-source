@@ -192,6 +192,65 @@
         color: var(--orange);
       }
 
+      .fact-extraction-results {
+        margin-top: 1rem;
+        padding: 1rem;
+        border: 1px solid var(--border);
+        border-radius: 0.65rem;
+        background: var(--panel);
+      }
+
+      .fact-extraction-results h3,
+      .fact-extraction-results h4 {
+        margin: 0 0 0.65rem;
+      }
+
+      .fact-extraction-results h4 {
+        margin-top: 1.15rem;
+      }
+
+      .fact-extraction-results p,
+      .fact-extraction-results li {
+        line-height: 1.6;
+        overflow-wrap: anywhere;
+      }
+
+      .facts-table-wrap {
+        overflow-x: auto;
+      }
+
+      .facts-table {
+        width: 100%;
+        border-collapse: collapse;
+        text-align: right;
+      }
+
+      .facts-table th,
+      .facts-table td {
+        min-width: 7rem;
+        padding: 0.65rem;
+        border: 1px solid var(--border);
+        vertical-align: top;
+        line-height: 1.55;
+        overflow-wrap: anywhere;
+      }
+
+      .facts-table th {
+        color: var(--orange);
+      }
+
+      .facts-table a {
+        color: var(--orange);
+      }
+
+      .fact-extraction-actions {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 0.75rem;
+        margin-top: 1rem;
+      }
+
       .reliability-actions,
       .report-exports {
         display: flex;
@@ -478,7 +537,8 @@
               ההשוואה מתבצעת מול amitsegal באותם תאריכי פרסום באמצעות API;
               התאריכים מושווים לפי רכיב התאריך ב־UTC. אם אין לשירות מספיק זיכרון,
               הדוח יציין שההשוואה מילולית בלבד ולא סמנטית.
-              דמיון גבוה אינו מוכיח הסכמה או אמת. חילוץ שמות וישויות הוא היוריסטי.
+              דמיון גבוה אינו מוכיח הסכמה או אמת. חילוץ העובדות מבוסס על כללים מקומיים
+              ורשימות מוגבלות; הוא אינו משתמש ב־LLM ואינו מאמת את אמיתות הטענות.
             </p>
             <p
               class="status telegram-status"
@@ -487,6 +547,19 @@
               aria-live="polite"
             ></p>
             <div class="telegram-posts" id="telegram-posts" aria-live="polite"></div>
+            <div class="fact-extraction-actions">
+              <button id="extract-telegram-facts" type="button" disabled>חלץ עובדות מהפוסטים</button>
+              <button id="export-telegram-facts" type="button" disabled>הורדת עובדות כ־JSON</button>
+              <p class="status" id="fact-extraction-status" role="status" aria-live="polite">
+                תחילה טענו פוסטים כדי לחלץ מהם עובדות.
+              </p>
+            </div>
+            <section
+              class="fact-extraction-results"
+              id="fact-extraction-results"
+              aria-live="polite"
+              hidden
+            ></section>
             <div class="reliability-actions">
               <button id="check-reliability" type="button" disabled>בדוק אמינות</button>
               <label>
@@ -561,6 +634,10 @@
       const telegramFetchButton = document.querySelector("#telegram-fetch");
       const telegramStatus = document.querySelector("#telegram-status");
       const telegramPostsContainer = document.querySelector("#telegram-posts");
+      const extractTelegramFactsButton = document.querySelector("#extract-telegram-facts");
+      const exportTelegramFactsButton = document.querySelector("#export-telegram-facts");
+      const factExtractionStatus = document.querySelector("#fact-extraction-status");
+      const factExtractionResults = document.querySelector("#fact-extraction-results");
       const reliabilityButton = document.querySelector("#check-reliability");
       const contradictionsCheckbox = document.querySelector("#check-contradictions");
       const reliabilityStatus = document.querySelector("#reliability-status");
@@ -575,6 +652,8 @@
       let fetchedTelegramPosts = [];
       let loadedTelegramQuery = null;
       let latestReliabilityReport = null;
+      let latestFactExtraction = null;
+      let extractingTelegramFacts = false;
       const telegramMonths = {
         january: 1,
         february: 2,
@@ -1016,6 +1095,7 @@
       async function showTelegramPosts() {
         if (telegramFetchButton.disabled) return;
         telegramPostsContainer.replaceChildren();
+        clearFactExtraction();
         telegramStatus.textContent = "";
         reliabilityStatus.textContent = "";
         reliabilityReportContainer.replaceChildren();
@@ -1071,6 +1151,11 @@
           fetchedTelegramPosts = result.posts;
           loadedTelegramQuery = { channel, startDate, endDate };
           renderTelegramPosts(result.posts);
+          const hasTextPosts = result.posts.some((post) => post.text.trim());
+          extractTelegramFactsButton.disabled = !hasTextPosts;
+          factExtractionStatus.textContent = hasTextPosts
+            ? "הפוסטים נטענו. לחצו על „חלץ עובדות מהפוסטים” כדי לנתח אותם."
+            : "לא נמצאו פוסטים עם טקסט שאפשר לנתח.";
           if (result.reachedPageLimit && result.posts.length === 0) {
             telegramStatus.textContent = `לא נמצאו פוסטים בטווח התאריכים ב־${reliabilityConfig.maxTelegramPages} הדפים שנבדקו. ייתכן שקיימים פוסטים ישנים יותר שלא נבדקו.`;
           } else if (result.posts.length === 0) {
@@ -1345,6 +1430,233 @@
         window.setTimeout(() => URL.revokeObjectURL(url), 1000);
       }
 
+      function clearFactExtraction() {
+        latestFactExtraction = null;
+        extractTelegramFactsButton.disabled = true;
+        exportTelegramFactsButton.disabled = true;
+        factExtractionStatus.textContent = "תחילה טענו פוסטים כדי לחלץ מהם עובדות.";
+        factExtractionResults.replaceChildren();
+        factExtractionResults.hidden = true;
+      }
+
+      function appendFactTableCell(row, value) {
+        const cell = document.createElement("td");
+        cell.textContent = value || "לא צוין";
+        row.append(cell);
+      }
+
+      function renderFactExtraction(result) {
+        factExtractionResults.replaceChildren();
+        factExtractionResults.hidden = false;
+
+        const heading = document.createElement("h3");
+        heading.textContent = `עובדות שזוהו: ${result.facts.length}`;
+        factExtractionResults.append(heading);
+
+        const note = document.createElement("p");
+        note.textContent =
+          "החילוץ מבוסס על כללים מקומיים בלבד. „אומת” פירושו שהציטוט והפרט מופיעים בטקסט המקור, לא שהטענה אומתה מול מקורות חיצוניים.";
+        factExtractionResults.append(note);
+
+        if (result.facts.length) {
+          const tableWrap = document.createElement("div");
+          tableWrap.className = "facts-table-wrap";
+          const table = document.createElement("table");
+          table.className = "facts-table";
+          const headerRow = document.createElement("tr");
+          for (const label of ["סוג", "נושא", "פעולה או יחס", "ערך", "תאריך", "ציטוט מקור", "סטטוס", "מקור המידע", "רמת ביטחון", "מיקום בטקסט"]) {
+            const header = document.createElement("th");
+            header.scope = "col";
+            header.textContent = label;
+            headerRow.append(header);
+          }
+          const head = document.createElement("thead");
+          head.append(headerRow);
+          table.append(head);
+          const body = document.createElement("tbody");
+          for (const fact of result.facts) {
+            const row = document.createElement("tr");
+            appendFactTableCell(row, fact.type_label);
+            appendFactTableCell(row, fact.subject);
+            appendFactTableCell(row, fact.action);
+            appendFactTableCell(row, fact.value);
+            appendFactTableCell(row, fact.date);
+            const quoteCell = document.createElement("td");
+            quoteCell.textContent = fact.quote;
+            if (fact.post_url) {
+              const sourceLink = document.createElement("a");
+              sourceLink.href = fact.post_url;
+              sourceLink.target = "_blank";
+              sourceLink.rel = "noopener noreferrer";
+              sourceLink.textContent = "פתיחה בפוסט";
+              quoteCell.append(document.createElement("br"), sourceLink);
+            }
+            row.append(quoteCell);
+            appendFactTableCell(
+              row,
+              fact.origin === "inferred" ? "הוסק" : fact.verification_label,
+            );
+            appendFactTableCell(
+              row,
+              fact.origin_label || (fact.origin === "inferred" ? "הוסק" : "נאמר ישירות"),
+            );
+            appendFactTableCell(row, `${Math.round(fact.confidence * 100)}%`);
+            appendFactTableCell(
+              row,
+              `${fact.position.start_char}–${fact.position.end_char}`,
+            );
+            body.append(row);
+          }
+          table.append(body);
+          tableWrap.append(table);
+          factExtractionResults.append(tableWrap);
+        } else {
+          const empty = document.createElement("p");
+          empty.textContent = "לא זוהו עובדות לפי הכללים הזמינים בפוסטים האלה.";
+          factExtractionResults.append(empty);
+        }
+
+        const missingHeading = document.createElement("h4");
+        missingHeading.textContent = "קטגוריות שלא נמצאו";
+        factExtractionResults.append(missingHeading);
+        const missingList = document.createElement("ul");
+        for (const missing of result.not_found) {
+          const item = document.createElement("li");
+          item.textContent = `${missing.label}: לא נמצא מידע לפי הכללים הזמינים.`;
+          missingList.append(item);
+        }
+        if (!result.not_found.length) {
+          const item = document.createElement("li");
+          item.textContent = "נמצאו פרטים בכל הקטגוריות הנתמכות על ידי הכללים.";
+          missingList.append(item);
+        }
+        factExtractionResults.append(missingList);
+
+        if (result.contradictions.length) {
+          const contradictionsHeading = document.createElement("h4");
+          contradictionsHeading.textContent = "חשדות לסתירה";
+          factExtractionResults.append(contradictionsHeading);
+          const contradictionsList = document.createElement("ul");
+          for (const contradiction of result.contradictions) {
+            const item = document.createElement("li");
+            item.textContent =
+              `${contradiction.subject} · ${contradiction.action}: ` +
+              `${contradiction.conflicting_dates.join(", ")} — ${contradiction.label}`;
+            contradictionsList.append(item);
+          }
+          factExtractionResults.append(contradictionsList);
+        }
+      }
+
+      async function extractFactsFromTelegramPosts() {
+        if (
+          extractTelegramFactsButton.disabled ||
+          extractingTelegramFacts ||
+          !loadedTelegramQuery
+        ) {
+          return;
+        }
+        const query = loadedTelegramQuery;
+        if (
+          query.channel !== normalizeTelegramChannel(telegramChannel.value) ||
+          query.startDate !== telegramStart.value ||
+          query.endDate !== telegramEnd.value
+        ) {
+          clearFactExtraction();
+          factExtractionStatus.textContent = "הערוץ או טווח התאריכים השתנו. טענו מחדש את הפוסטים.";
+          return;
+        }
+        const apiUrl =
+          typeof window.REAL_SOURCE_API_URL === "string"
+            ? window.REAL_SOURCE_API_URL.trim().replace(/\/+$/, "")
+            : "";
+        if (!apiUrl) {
+          factExtractionStatus.textContent =
+            "שירות חילוץ העובדות אינו מוגדר. הגדירו את REAL_SOURCE_API_URL בקובץ api-config.js.";
+          return;
+        }
+
+        extractingTelegramFacts = true;
+        extractTelegramFactsButton.disabled = true;
+        exportTelegramFactsButton.disabled = true;
+        factExtractionStatus.textContent = "מחלצים עובדות מהפוסטים באמצעות כללים מקומיים...";
+        try {
+          const posts = fetchedTelegramPosts
+            .filter((post) => post.text.trim())
+            .map((post) => ({
+              post_id: post.id,
+              date: post.date,
+              url: post.url,
+              text: post.text,
+            }));
+          if (!posts.length) {
+            throw new Error("לא נמצאו פוסטים הכוללים טקסט שאפשר לנתח.");
+          }
+          const response = await fetch(`${apiUrl}/extract-facts`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ posts }),
+          });
+          let responseBody;
+          try {
+            responseBody = await response.json();
+          } catch {
+            throw new Error("שירות חילוץ העובדות החזיר תשובה לא תקינה.");
+          }
+          if (!response.ok) {
+            const validationMessages = Array.isArray(responseBody?.detail)
+              ? responseBody.detail
+                  .map((issue) =>
+                    issue && typeof issue.msg === "string" ? issue.msg : "",
+                  )
+                  .filter(Boolean)
+              : [];
+            const detail =
+              typeof responseBody?.detail === "string"
+                ? responseBody.detail
+                : validationMessages.length
+                  ? `הנתונים לא תקינים: ${validationMessages.join(" ")}`
+                  : response.status === 422
+                    ? "חלק מנתוני הפוסטים אינם תקינים או חורגים ממגבלת האורך."
+                    : `בקשת חילוץ העובדות נכשלה (HTTP ${response.status}).`;
+            throw new Error(detail);
+          }
+          const result = responseBody?.result;
+          if (
+            !result ||
+            result.method !== "deterministic_rules" ||
+            !Array.isArray(result.facts) ||
+            !Array.isArray(result.not_found)
+          ) {
+            throw new Error("שירות חילוץ העובדות החזיר מבנה נתונים חסר או לא תקין.");
+          }
+          if (
+            loadedTelegramQuery !== query ||
+            telegramStart.value !== query.startDate ||
+            telegramEnd.value !== query.endDate
+          ) {
+            throw new Error("טווח התאריכים השתנה בזמן החילוץ. טענו מחדש את הפוסטים.");
+          }
+          latestFactExtraction = result;
+          renderFactExtraction(result);
+          exportTelegramFactsButton.disabled = false;
+          factExtractionStatus.textContent =
+            `החילוץ הושלם: זוהו ${result.facts.length} פרטים מתוך ${posts.length} פוסטים.`;
+        } catch (error) {
+          factExtractionStatus.textContent =
+            error instanceof TypeError
+              ? "לא ניתן להתחבר לשירות חילוץ העובדות. בדקו שה־API פועל וש־CORS מאפשר את כתובת האתר."
+              : error instanceof Error
+                ? error.message
+                : "אירעה שגיאה לא צפויה בחילוץ העובדות.";
+        } finally {
+          extractingTelegramFacts = false;
+          extractTelegramFactsButton.disabled =
+            !fetchedTelegramPosts.some((post) => post.text.trim()) ||
+            loadedTelegramQuery !== query;
+        }
+      }
+
       async function checkTelegramReliability() {
         if (reliabilityButton.disabled || !fetchedTelegramPosts.length) return;
         const sourceChannel = normalizeTelegramChannel(telegramChannel.value);
@@ -1502,6 +1814,7 @@
         fetchedTelegramPosts = [];
         loadedTelegramQuery = null;
         latestReliabilityReport = null;
+        clearFactExtraction();
         reliabilityButton.disabled = true;
         telegramPostsContainer.replaceChildren();
         telegramStatus.textContent = "הערוץ או התאריכים השתנו. לחצו על „הצג” לטעינה מחדש.";
@@ -1516,6 +1829,15 @@
       telegramStart.value = "2026-12-01";
       telegramEnd.value = "2026-12-03";
       telegramFetchButton.addEventListener("click", showTelegramPosts);
+      extractTelegramFactsButton.addEventListener("click", extractFactsFromTelegramPosts);
+      exportTelegramFactsButton.addEventListener("click", () => {
+        if (!latestFactExtraction) return;
+        downloadReport(
+          `telegram-facts-${loadedTelegramQuery?.startDate || "posts"}-${loadedTelegramQuery?.endDate || ""}.json`,
+          JSON.stringify(latestFactExtraction, null, 2),
+          "application/json;charset=utf-8",
+        );
+      });
       reliabilityButton.addEventListener("click", checkTelegramReliability);
       exportMarkdownButton.addEventListener("click", () => {
         if (!latestReliabilityReport) return;

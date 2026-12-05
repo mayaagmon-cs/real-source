@@ -12,6 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from realsource.config import settings
 from realsource.engine import ComparisonEngine, ComparisonInputError
+from realsource.fact_extraction import extract_posts_facts
 from realsource.models import ModelUnavailableError
 
 
@@ -31,6 +32,7 @@ app.add_middleware(
 
 engine = ComparisonEngine()
 inference_semaphore = asyncio.Semaphore(1)
+fact_extraction_semaphore = asyncio.Semaphore(1)
 
 
 class SegmentInput(BaseModel):
@@ -83,6 +85,34 @@ class ComparisonResponse(BaseModel):
     report: dict[str, Any]
 
 
+class FactPostInput(BaseModel):
+    """Telegram post supplied for deterministic fact extraction."""
+
+    model_config = ConfigDict(extra="forbid")
+    post_id: str | None = Field(default=None, max_length=64)
+    date: str | None = Field(default=None, max_length=32)
+    url: str | None = Field(default=None, max_length=2048)
+    text: str = Field(min_length=1, max_length=200000)
+
+
+class FactExtractionRequest(BaseModel):
+    """Validated request containing already-fetched Telegram posts."""
+
+    model_config = ConfigDict(extra="forbid")
+    posts: list[FactPostInput] = Field(min_length=1, max_length=1000)
+
+    @model_validator(mode="after")
+    def validate_request_size(self) -> "FactExtractionRequest":
+        if any(not post.text.strip() for post in self.posts):
+            raise ValueError("Each post must contain non-whitespace text.")
+        total_characters = sum(len(post.text) for post in self.posts)
+        if total_characters > settings.max_text_characters:
+            raise ValueError(
+                f"Posts must contain at most {settings.max_text_characters:,} characters in total."
+            )
+        return self
+
+
 @app.get("/healthz")
 async def health_check() -> dict[str, str]:
     """Report service readiness without loading a machine-learning model."""
@@ -91,6 +121,38 @@ async def health_check() -> dict[str, str]:
         "embedding_model": settings.embedding_model,
         "nli_enabled": str(settings.nli_enabled).lower(),
     }
+
+
+@app.post("/extract-facts")
+async def extract_facts(request: FactExtractionRequest) -> dict[str, Any]:
+    """Extract explicitly stated facts from existing posts using local rules."""
+    try:
+        await fact_extraction_semaphore.acquire()
+    except asyncio.CancelledError:
+        raise
+    try:
+        extraction_task = asyncio.create_task(
+            asyncio.to_thread(
+                extract_posts_facts,
+                [post.model_dump() for post in request.posts],
+            )
+        )
+        try:
+            result = await asyncio.shield(extraction_task)
+        except asyncio.CancelledError:
+            try:
+                await asyncio.shield(extraction_task)
+            except Exception:
+                logger.exception("Fact extraction worker failed after its request was cancelled.")
+            raise
+    except MemoryError as error:
+        raise HTTPException(
+            status_code=503,
+            detail="Fact extraction exceeded available memory. Use fewer or shorter posts.",
+        ) from error
+    finally:
+        fact_extraction_semaphore.release()
+    return {"result": result}
 
 
 @app.post("/compare", response_model=ComparisonResponse)

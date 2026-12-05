@@ -7,7 +7,12 @@ free, locally executed models; it does not require paid API keys.
 ## Architecture
 
 - `index.html` remains the GitHub Pages frontend and public Telegram preview reader.
-- `realsource/api.py` serves `/healthz` and `POST /compare`.
+- `realsource/api.py` serves `/healthz`, `POST /compare`, and
+  `POST /extract-facts`.
+- `realsource/fact_extraction.py` extracts explicitly stated facts from already
+  fetched Telegram posts with deterministic Python rules. It does not download
+  model weights or require extra dependencies, so it remains suitable for the
+  Render Free service.
 - `config.json` controls model names, scoring weights, matching thresholds, and
   segment limits. Environment variables override the deployment-sensitive values.
 - `api-config.js` contains the public API base URL used by the static frontend.
@@ -113,6 +118,57 @@ entity differences, optional NLI labels, and the disclaimer.
 The five-star meter uses these score bands: עד 10%, מעל 10% ועד 20%,
 מעל 20% ועד 30%, מעל 30% ועד 50%, and מעל 50% ועד 100%. A score exactly on
 a boundary stays in the lower band.
+
+## Extract facts from Telegram posts
+
+After loading posts in the Telegram panel, select **חלץ עובדות מהפוסטים**.
+The browser sends only those already-loaded post texts and their source metadata
+to `POST /extract-facts`; this endpoint does not fetch Telegram content. Results
+include typed fact records, source quotes, character offsets into the original
+post, confidence, extraction origin, quote/value verification, categories not
+found, and possible date conflicts. The UI displays the results in Hebrew and
+offers a JSON download.
+
+The extractor is deliberately deterministic and rules-only to fit the current
+Render Free memory limit. It normalizes niqqud, common quote/dash forms, and
+Hebrew final letters for matching while preserving source text and offsets.
+Hebrew prefixes are retained. It recognizes numeric and written dates, times,
+numbers, common units/currency/percentages, Israeli mobile phone numbers, a
+small explicit list of organizations and places, people following explicit
+role titles, and a bounded list of event/relation patterns. Long sentences are
+processed in overlapping chunks and duplicate matches are removed.
+
+This is not Dicta NER, syntactic parsing, extractive QA, or NLI. Names, places,
+and relations outside the explicit patterns may not be found; implicit facts
+are not guessed. “אומת” means only that the quote and extracted value
+appear in the submitted text—it does not verify the real-world truth or
+entailment of a claim. Suspected date conflicts are rule-based hints and need
+human review.
+
+### Evaluate against a labeled gold set
+
+Create a UTF-8 JSON file with representative texts and their expected facts.
+Fact types are `people`, `organizations`, `locations`, `dates`, `quantities`,
+`events`, and `relations`; matching is exact after Hebrew normalization:
+
+```json
+{
+  "examples": [
+    {
+      "text": "הכנסת אישרה 12 הצעות ב-3 בדצמבר.",
+      "facts": [
+        {"type": "organizations", "value": "הכנסת"},
+        {"type": "quantities", "value": "12"},
+        {"type": "dates", "value": "3 בדצמבר"}
+      ]
+    }
+  ]
+}
+```
+
+Run `python evaluate_facts.py labeled_facts.json` to print precision and recall
+separately for every fact type. Include 10–20 manually checked representative
+texts before using those metrics to tune extraction rules.
 
 ## Calibration
 
