@@ -108,6 +108,90 @@
         line-height: 1.6;
       }
 
+      .telegram-panel {
+        margin: 1.5rem 0;
+        padding: 1rem;
+        border: 1px solid var(--border);
+        border-radius: 0.75rem;
+        background: rgba(23, 24, 23, 0.7);
+      }
+
+      .telegram-fields {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) repeat(2, minmax(9rem, 0.55fr)) auto;
+        align-items: end;
+        gap: 0.75rem;
+      }
+
+      .telegram-fields label {
+        margin: 0;
+      }
+
+      .telegram-fields input {
+        display: block;
+        width: 100%;
+        min-height: 2.9rem;
+        margin-top: 0.55rem;
+        padding: 0.65rem 0.8rem;
+        border: 1px solid var(--border);
+        border-radius: 0.55rem;
+        outline: none;
+        background: #101110;
+        color: var(--ink);
+        font: inherit;
+      }
+
+      .telegram-fields input:focus {
+        border-color: var(--orange);
+        box-shadow: 0 0 0 3px rgba(255, 107, 53, 0.15);
+      }
+
+      .telegram-fields input[type="date"] {
+        direction: ltr;
+        text-align: left;
+      }
+
+      .telegram-note {
+        margin: 0.75rem 0 0;
+        color: var(--muted);
+        font-size: 0.82rem;
+        line-height: 1.6;
+      }
+
+      .telegram-status {
+        min-height: 1.5rem;
+        margin: 0.85rem 0 0;
+      }
+
+      .telegram-posts {
+        display: grid;
+        gap: 0.75rem;
+        margin-top: 1rem;
+      }
+
+      .telegram-post {
+        padding: 1rem;
+        border: 1px solid var(--border);
+        border-radius: 0.65rem;
+        background: var(--panel);
+      }
+
+      .telegram-post time {
+        color: var(--orange);
+        font-size: 0.85rem;
+        font-weight: 700;
+      }
+
+      .telegram-post p {
+        margin: 0.65rem 0;
+        line-height: 1.7;
+        overflow-wrap: anywhere;
+      }
+
+      .telegram-post a {
+        color: var(--orange);
+      }
+
       .estimate {
         margin: 1.5rem 0;
         padding: 1rem;
@@ -247,6 +331,10 @@
           grid-template-columns: 1fr;
         }
 
+        .telegram-fields {
+          grid-template-columns: 1fr;
+        }
+
         .url-controls {
           flex-direction: column;
         }
@@ -311,6 +399,45 @@
             </p>
           </section>
 
+          <section class="telegram-panel" aria-labelledby="telegram-heading">
+            <h2 id="telegram-heading">פוסטים מערוץ Telegram</h2>
+            <div class="telegram-fields">
+              <label for="telegram-channel">
+                ערוץ ציבורי
+                <input
+                  id="telegram-channel"
+                  type="text"
+                  autocomplete="off"
+                  required
+                  placeholder="@channelname או t.me/channelname"
+                  aria-describedby="telegram-note telegram-status"
+                />
+              </label>
+              <label for="telegram-start">
+                מתאריך
+                <input id="telegram-start" type="date" required />
+              </label>
+              <label for="telegram-end">
+                עד תאריך
+                <input id="telegram-end" type="date" required />
+              </label>
+              <button id="telegram-fetch" type="button">הצג</button>
+            </div>
+            <p class="telegram-note" id="telegram-note">
+              התאריכים מסוננים לפי תאריך הפרסום כפי שמוצג בתצוגה הציבורית של Telegram
+              (ללא אזור זמן זמין, ולא כהמרה ל־UTC). ניתן לקרוא ערוצים ציבוריים בלבד;
+              החיפוש מוגבל ל־20 דפי תצוגה. הבקשה עוברת דרך Jina AI.
+              השעה תוצג רק אם היא מופיעה בתצוגה הציבורית.
+            </p>
+            <p
+              class="status telegram-status"
+              id="telegram-status"
+              role="status"
+              aria-live="polite"
+            ></p>
+            <div class="telegram-posts" id="telegram-posts" aria-live="polite"></div>
+          </section>
+
           <label for="source-text">הטקסט שלכם</label>
           <textarea
             id="source-text"
@@ -353,6 +480,26 @@
       const urlStatus = document.querySelector("#url-status");
       const estimateMeter = document.querySelector("#estimate-meter");
       const estimateValue = document.querySelector("#estimate-value");
+      const telegramChannel = document.querySelector("#telegram-channel");
+      const telegramStart = document.querySelector("#telegram-start");
+      const telegramEnd = document.querySelector("#telegram-end");
+      const telegramFetchButton = document.querySelector("#telegram-fetch");
+      const telegramStatus = document.querySelector("#telegram-status");
+      const telegramPostsContainer = document.querySelector("#telegram-posts");
+      const telegramMonths = {
+        january: 1,
+        february: 2,
+        march: 3,
+        april: 4,
+        may: 5,
+        june: 6,
+        july: 7,
+        august: 8,
+        september: 9,
+        october: 10,
+        november: 11,
+        december: 12,
+      };
 
       const nonFactPatterns = [
         /[?؟]/u,
@@ -412,6 +559,367 @@
           ? `${percentage}% מהמשפטים סווגו כעובדות (${facts.length} מתוך ${sentences.length}).`
           : "המדד יוצג לאחר חילוץ או הזנת טקסט.";
       }
+
+      function formatDateInput(date) {
+        const year = date.getFullYear();
+        const month = String(date.getMonth() + 1).padStart(2, "0");
+        const day = String(date.getDate()).padStart(2, "0");
+        return `${year}-${month}-${day}`;
+      }
+
+      function normalizeTelegramChannel(value) {
+        let candidate = value.trim();
+        if (!candidate) throw new Error("הזינו שם או קישור לערוץ Telegram ציבורי.");
+
+        if (candidate.startsWith("@")) {
+          candidate = candidate.slice(1);
+        } else if (/^(?:https?:\/\/)?(?:www\.)?t\.me\//i.test(candidate)) {
+          const url = new URL(
+            /^https?:\/\//i.test(candidate) ? candidate : `https://${candidate}`,
+          );
+          if (!["t.me", "www.t.me"].includes(url.hostname.toLowerCase())) {
+            throw new Error("הזינו קישור לערוץ ב־t.me.");
+          }
+          const parts = url.pathname.split("/").filter(Boolean);
+          if (parts[0]?.toLowerCase() === "s") parts.shift();
+          if (parts.length !== 1) {
+            throw new Error("הזינו קישור לערוץ ציבורי, לא לפוסט או לעמוד אחר ב־Telegram.");
+          }
+          candidate = parts[0] || "";
+        }
+
+        if (!/^[A-Za-z][A-Za-z0-9_]{4,31}$/.test(candidate)) {
+          throw new Error("שם הערוץ אינו תקין. אפשר להזין @channelname או קישור t.me ציבורי.");
+        }
+
+        return candidate.toLowerCase();
+      }
+
+      function parseTelegramDate(label, previousDate) {
+        const match = label.match(
+          /^(January|February|March|April|May|June|July|August|September|October|November|December)\s+(\d{1,2})(?:,\s*(\d{4}))?$/i,
+        );
+        if (!match) return null;
+
+        const month = telegramMonths[match[1].toLowerCase()];
+        const day = Number(match[2]);
+        let year = match[3]
+          ? Number(match[3])
+          : previousDate
+            ? new Date(`${previousDate}T00:00:00Z`).getUTCFullYear()
+            : new Date().getFullYear();
+
+        if (!match[3] && previousDate) {
+          const previous = new Date(`${previousDate}T00:00:00Z`);
+          if (previous.getUTCMonth() === 11 && month === 1) {
+            year += 1;
+          } else if (
+            previous.getUTCMonth() === 0 &&
+            month === 12 &&
+            previous.getUTCFullYear() === year
+          ) {
+            year -= 1;
+          }
+        }
+
+        const result = new Date(Date.UTC(year, month - 1, day));
+        if (
+          result.getUTCFullYear() !== year ||
+          result.getUTCMonth() !== month - 1 ||
+          result.getUTCDate() !== day
+        ) {
+          return null;
+        }
+
+        return `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+      }
+
+      function isValidDateInput(value) {
+        const match = value.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+        if (!match) return false;
+        const [, yearText, monthText, dayText] = match;
+        const year = Number(yearText);
+        const month = Number(monthText);
+        const day = Number(dayText);
+        const date = new Date(Date.UTC(year, month - 1, day));
+        return (
+          date.getUTCFullYear() === year &&
+          date.getUTCMonth() === month - 1 &&
+          date.getUTCDate() === day
+        );
+      }
+
+      function cleanTelegramText(markdown) {
+        return markdown
+          .replace(/!\[([^\]]*)\]\([^)]+\)/g, "$1")
+          .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
+          .replace(/https?:\/\/\S+/g, "")
+          .replace(/\*\*|__|~~|`/g, "")
+          .replace(/\\([\\_*[\]()])/g, "$1")
+          .replace(/^\s*(?:\d[\d.,]*\s*[KMB]?\s+views|[\d,]+\s+comments).*$/gim, "")
+          .replace(/^\s*[\d\s•[\]()\-]+(?:More)?\s*$/gim, "")
+          .replace(/^\s*[A-Z][a-z]+\s+Features\s*$/gim, "")
+          .replace(/This media is not supported in your browser/gi, "")
+          .replace(/VIEW IN TELEGRAM/gi, "")
+          .replace(/\n{3,}/g, "\n\n")
+          .trim();
+      }
+
+      function parseTelegramPreview(markdown, channel) {
+        const body = markdown.includes("Markdown Content:")
+          ? markdown.slice(markdown.indexOf("Markdown Content:") + "Markdown Content:".length)
+          : markdown;
+        const escapedChannel = channel.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+        const postLinkPattern = new RegExp(
+          `\\[([^\\]]*)\\]\\(https?:\\/\\/(?:www\\.)?t\\.me\\/${escapedChannel}\\/(\\d+)(?:[?#][^)]*)?\\)`,
+          "gi",
+        );
+        const postLinks = [...body.matchAll(postLinkPattern)];
+        const posts = [];
+        let previousLinkEnd = 0;
+        let previousDate = null;
+
+        for (let index = 0; index < postLinks.length; index += 1) {
+          const postLink = postLinks[index];
+          const segment = body.slice(previousLinkEnd, postLink.index);
+          previousLinkEnd = postLink.index + postLink[0].length;
+
+          const dateLabels = [...segment.matchAll(
+            /^\s*(January|February|March|April|May|June|July|August|September|October|November|December)\s+\d{1,2}(?:,\s*\d{4})?\s*$/gim,
+          )];
+          for (const dateLabel of dateLabels) {
+            previousDate = parseTelegramDate(dateLabel[0].trim(), previousDate);
+          }
+
+          const id = postLink[2];
+          const nextLinkStart = postLinks[index + 1]?.index ?? body.length;
+          const time = postLink[1].match(/(?:^|\s)(\d{1,2}:\d{2})(?:\s|$)/)?.[1] || null;
+          const isTimestampFooter = /^\s*(?:edited\s+)?\d{1,2}:\d{2}\s*$/i.test(postLink[1]);
+          let rawText;
+          if (isTimestampFooter) {
+            const previousPostLink = new RegExp(
+              `\\]\\(https?:\\/\\/(?:www\\.)?t\\.me\\/${escapedChannel}\\/${id}(?:[?#][^)]*)?\\)`,
+              "i",
+            );
+            const marker = segment.match(previousPostLink);
+            rawText = marker
+              ? segment.slice(marker.index + marker[0].length)
+              : segment;
+          } else {
+            rawText = body.slice(previousLinkEnd, nextLinkStart);
+          }
+          const channelLink = new RegExp(
+            `\\[https?:\\/\\/(?:www\\.)?t\\.me\\/${escapedChannel}\\]\\(https?:\\/\\/(?:www\\.)?t\\.me\\/${escapedChannel}(?:[?#][^)]*)?\\)`,
+            "i",
+          );
+          const channelLinkMatch = rawText.match(channelLink);
+          if (channelLinkMatch) rawText = rawText.slice(0, channelLinkMatch.index);
+          const text = cleanTelegramText(rawText);
+          const hasMedia =
+            /!\[[^\]]*\]\(https?:\/\/(?:cdn\d*\.)?telesco\.pe|This media is not supported|Media is too big/i.test(
+              `${postLink[1]} ${rawText}`,
+            );
+
+          posts.push({
+            id,
+            date: previousDate,
+            time,
+            text,
+            hasMedia,
+            url: `https://t.me/${channel}/${id}`,
+          });
+        }
+
+        return posts.filter((post) => post.date);
+      }
+
+      function renderTelegramPosts(posts) {
+        telegramPostsContainer.replaceChildren();
+
+        for (const post of posts) {
+          const card = document.createElement("article");
+          card.className = "telegram-post";
+
+          const published = document.createElement("time");
+          published.dateTime = post.time
+            ? `${post.date}T${post.time}:00`
+            : post.date;
+          published.textContent = post.time
+            ? `${post.date} · ${post.time} (כפי שמוצג ב־Telegram)`
+            : `${post.date} · השעה לא זמינה בתצוגה הציבורית`;
+          card.append(published);
+
+          const text = document.createElement("p");
+          text.textContent = post.text || (post.hasMedia ? "פוסט הכולל מדיה." : "פוסט ללא טקסט.");
+          card.append(text);
+
+          if (post.hasMedia) {
+            const media = document.createElement("p");
+            media.className = "telegram-note";
+            media.textContent = "הפוסט כולל מדיה; תצוגת הערוץ אינה מספקת את קובץ המדיה.";
+            card.append(media);
+          }
+
+          const link = document.createElement("a");
+          link.href = post.url;
+          link.target = "_blank";
+          link.rel = "noopener noreferrer";
+          link.textContent = "פתיחה ב־Telegram";
+          card.append(link);
+          telegramPostsContainer.append(card);
+        }
+      }
+
+      async function fetchTelegramPage(channel, before) {
+        const target = new URL(`https://t.me/s/${channel}`);
+        if (before) target.searchParams.set("before", before);
+
+        const controller = new AbortController();
+        const timeout = window.setTimeout(() => controller.abort(), 45000);
+        try {
+          const response = await fetch(`https://r.jina.ai/${target.href}`, {
+            signal: controller.signal,
+          });
+          if (!response.ok) {
+            if (response.status === 429) {
+              throw new Error("שירות Telegram או Jina AI הגביל את מספר הבקשות. נסו שוב מאוחר יותר.");
+            }
+            throw new Error(`לא ניתן לטעון את הערוץ (שגיאה ${response.status}).`);
+          }
+
+          const content = await response.text();
+          if (!content.trim()) {
+            throw new Error("שירות התצוגה החזיר תשובה ריקה. נסו שוב מאוחר יותר.");
+          }
+          if (/rate limit|too many requests/i.test(content)) {
+            throw new Error("שירות Telegram או Jina AI הגביל את מספר הבקשות. נסו שוב מאוחר יותר.");
+          }
+          return content;
+        } catch (error) {
+          if (error instanceof Error && error.name === "AbortError") {
+            throw new Error("טעינת הערוץ ארכה זמן רב מדי. נסו שוב מאוחר יותר.");
+          }
+          if (error instanceof TypeError) {
+            throw new Error("שגיאת רשת: לא ניתן להתחבר לשירות התצוגה הציבורית.");
+          }
+          throw error;
+        } finally {
+          window.clearTimeout(timeout);
+        }
+      }
+
+      async function showTelegramPosts() {
+        if (telegramFetchButton.disabled) return;
+        telegramPostsContainer.replaceChildren();
+        telegramStatus.textContent = "";
+
+        let channel;
+        try {
+          channel = normalizeTelegramChannel(telegramChannel.value);
+        } catch (error) {
+          telegramStatus.textContent = error.message;
+          telegramChannel.focus();
+          return;
+        }
+
+        const startDate = telegramStart.value;
+        const endDate = telegramEnd.value;
+        if (!isValidDateInput(startDate) || !isValidDateInput(endDate)) {
+          telegramStatus.textContent = "בחרו תאריך התחלה ותאריך סיום תקינים.";
+          (!isValidDateInput(startDate) ? telegramStart : telegramEnd).focus();
+          return;
+        }
+        if (startDate > endDate) {
+          telegramStatus.textContent = "תאריך ההתחלה חייב להיות לפני תאריך הסיום או זהה לו.";
+          telegramStart.focus();
+          return;
+        }
+
+        telegramFetchButton.disabled = true;
+        const uniquePosts = new Map();
+        let before = null;
+        let pagesFetched = 0;
+        const maxPages = 20;
+
+        try {
+          while (pagesFetched < maxPages) {
+            telegramStatus.textContent =
+              pagesFetched === 0
+                ? "טוענים פוסטים מהערוץ הציבורי..."
+                : `מחפשים פוסטים ישנים יותר... (${pagesFetched} דפים נטענו)`;
+
+            const markdown = await fetchTelegramPage(channel, before);
+            pagesFetched += 1;
+
+            if (/channel was not found|private channel|not accessible|page not found/i.test(markdown)) {
+              throw new Error("הערוץ לא נמצא, פרטי, או שאינו זמין לתצוגה ציבורית.");
+            }
+            if (!/URL Source:\s*https?:\/\/(?:www\.)?t\.me\//i.test(markdown)) {
+              throw new Error("שירות התצוגה לא החזיר עמוד Telegram תקין. בדקו את החיבור ונסו שוב.");
+            }
+
+            const pagePosts = parseTelegramPreview(markdown, channel);
+            if (pagePosts.length === 0) {
+              if (pagesFetched === 1) {
+                if (new RegExp(`https?:\\/\\/(?:www\\.)?t\\.me\\/${channel}\\/\\d+`, "i").test(markdown)) {
+                  throw new Error("התקבלו פוסטים, אך לא ניתן לזהות את תאריכיהם בפורמט שהחזיר שירות התצוגה. נסו שוב מאוחר יותר.");
+                }
+                if (/channel was not found|private channel|not accessible|page not found/i.test(markdown)) {
+                  throw new Error("הערוץ לא נמצא, פרטי, או שאינו זמין לתצוגה ציבורית.");
+                }
+                throw new Error("לא נמצאו פוסטים זמינים בתצוגה הציבורית של הערוץ, או שהשירות החזיר פורמט לא צפוי.");
+              }
+              break;
+            }
+
+            for (const post of pagePosts) uniquePosts.set(post.id, post);
+
+            const oldestPost = pagePosts.reduce((oldest, post) =>
+              Number(post.id) < Number(oldest.id) ? post : oldest,
+            );
+            if (oldestPost.date <= startDate) break;
+
+            const nextBefore = String(
+              Math.min(...pagePosts.map((post) => Number(post.id))),
+            );
+            if (nextBefore === before) break;
+            before = nextBefore;
+          }
+
+          const matches = [...uniquePosts.values()]
+            .filter((post) => post.date >= startDate && post.date <= endDate)
+            .sort((left, right) =>
+              `${left.date}T${left.time || "00:00"}`.localeCompare(
+                `${right.date}T${right.time || "00:00"}`,
+              ),
+            );
+
+          renderTelegramPosts(matches);
+          if (pagesFetched === maxPages && matches.length === 0) {
+            telegramStatus.textContent = `לא נמצאו פוסטים בטווח התאריכים שנבחר ב־${maxPages} הדפים שנבדקו. ייתכן שקיימים פוסטים ישנים יותר שלא נבדקו.`;
+          } else if (matches.length === 0) {
+            telegramStatus.textContent = "לא נמצאו פוסטים בטווח התאריכים שנבחר.";
+          } else if (pagesFetched === maxPages) {
+            telegramStatus.textContent = `נמצאו ${matches.length} פוסטים. החיפוש הוגבל ל־${maxPages} דפים; ייתכן שקיימים פוסטים ישנים יותר שלא נבדקו.`;
+          } else {
+            telegramStatus.textContent = `נמצאו ${matches.length} פוסטים בטווח התאריכים שנבחר.`;
+          }
+        } catch (error) {
+          telegramStatus.textContent =
+            error instanceof Error
+              ? error.message
+              : "אירעה שגיאה לא צפויה בעת טעינת פוסטים. נסו שוב.";
+        } finally {
+          telegramFetchButton.disabled = false;
+        }
+      }
+
+      const today = new Date();
+      const weekAgo = new Date(today);
+      weekAgo.setDate(today.getDate() - 6);
+      telegramStart.value = formatDateInput(weekAgo);
+      telegramEnd.value = formatDateInput(today);
+      telegramFetchButton.addEventListener("click", showTelegramPosts);
 
       extractButton.addEventListener("click", async () => {
         let target;
