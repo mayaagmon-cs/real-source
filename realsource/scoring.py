@@ -23,7 +23,7 @@ STAR_LABELS = (
 def star_rating(score: float, thresholds: tuple[float, ...]) -> int:
     """Map a normalized score in [0, 1] to a discrete 1–5 star rating."""
     bounded_score = max(0.0, min(1.0, score))
-    return max(1, sum(bounded_score >= threshold for threshold in thresholds))
+    return min(5, 1 + sum(bounded_score > threshold for threshold in thresholds))
 
 
 def star_label(stars: int) -> str:

@@ -120,7 +120,7 @@ def load_settings() -> Settings:
         float(value)
         for value in os.getenv(
             "STAR_THRESHOLDS",
-            ",".join(map(str, scoring.get("stars", [0.1, 0.2, 0.3, 0.5, 1.0]))),
+            ",".join(map(str, scoring.get("stars", [0.1, 0.2, 0.3, 0.5]))),
         ).split(",")
     )
     settings = Settings(
@@ -215,13 +215,13 @@ def load_settings() -> Settings:
         raise RuntimeError("Scoring weights cannot be negative.")
     if settings.lexical_weight + settings.semantic_weight <= 0:
         raise RuntimeError("At least one of LEXICAL_WEIGHT or SEMANTIC_WEIGHT must be positive.")
-    if len(settings.star_thresholds) != 5 or any(
+    if len(settings.star_thresholds) != 4 or any(
         not 0 <= value <= 1 for value in settings.star_thresholds
     ) or any(
         current >= following
         for current, following in zip(settings.star_thresholds, settings.star_thresholds[1:])
     ):
-        raise RuntimeError("STAR_THRESHOLDS must contain five ascending values.")
+        raise RuntimeError("STAR_THRESHOLDS must contain four ascending values.")
     expected_categories = (
         "unrelated",
         "partially_related",
