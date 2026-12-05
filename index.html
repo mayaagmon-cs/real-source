@@ -1513,11 +1513,8 @@
         exportJsonButton.disabled = true;
       }
 
-      const today = new Date();
-      const weekAgo = new Date(today);
-      weekAgo.setDate(today.getDate() - 6);
-      telegramStart.value = formatDateInput(weekAgo);
-      telegramEnd.value = formatDateInput(today);
+      telegramStart.value = "2026-12-01";
+      telegramEnd.value = "2026-12-03";
       telegramFetchButton.addEventListener("click", showTelegramPosts);
       reliabilityButton.addEventListener("click", checkTelegramReliability);
       exportMarkdownButton.addEventListener("click", () => {
