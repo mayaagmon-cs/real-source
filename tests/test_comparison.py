@@ -302,8 +302,18 @@ def test_low_memory_uses_lexical_only_comparison(
 
 def test_star_score_and_category_mapping() -> None:
     config = replace(settings, lexical_weight=0.3, semantic_weight=0.5, coverage_weight=0.2)
-    assert star_rating(0.5, (0.2, 0.35, 0.5, 0.65, 0.8)) == 3
-    assert star_label(3) == "התאמה בינונית"
+    thresholds = (0.1, 0.2, 0.3, 0.5, 1.0)
+    assert star_rating(0.05, thresholds) == 1
+    assert star_rating(0.1, thresholds) == 1
+    assert star_rating(0.11, thresholds) == 2
+    assert star_rating(0.2, thresholds) == 2
+    assert star_rating(0.21, thresholds) == 3
+    assert star_rating(0.3, thresholds) == 3
+    assert star_rating(0.31, thresholds) == 4
+    assert star_rating(0.5, thresholds) == 4
+    assert star_rating(0.51, thresholds) == 5
+    assert star_rating(1.0, thresholds) == 5
+    assert star_label(3) == "מעל 20% ועד 30%"
     assert weighted_score(1, 0.5, 0, config) == 0.55
     assert lexical_only_score(1, 0, config) == 0.6
     assert classify_score(0.9, config, False) == CATEGORY_LABELS["same_topic_same_claim"]
