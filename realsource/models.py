@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import threading
 from collections import Counter
@@ -26,6 +27,69 @@ class OnnxEmbeddingModel:
     tokenizer: Any
     session: Any
     max_seq_length: int
+
+
+@dataclass(frozen=True)
+class OnnxTokenizer:
+    """Fast tokenizer wrapper that avoids importing the Transformers stack."""
+
+    tokenizer: Any
+    pad_token_id: int
+
+    def encode(
+        self,
+        text: str,
+        add_special_tokens: bool = False,
+        truncation: bool = False,
+    ) -> list[int]:
+        if truncation:
+            raise ValueError("ONNX tokenization does not allow silent truncation.")
+        return self.tokenizer.encode(
+            text, add_special_tokens=add_special_tokens
+        ).ids
+
+    def decode(self, token_ids: list[int], skip_special_tokens: bool = True) -> str:
+        return self.tokenizer.decode(
+            token_ids, skip_special_tokens=skip_special_tokens
+        )
+
+    def num_special_tokens_to_add(self, pair: bool = False) -> int:
+        encoding = self.tokenizer.encode(
+            "", pair="" if pair else None, add_special_tokens=True
+        )
+        return len(encoding.ids)
+
+    def __call__(
+        self,
+        texts: list[str],
+        add_special_tokens: bool = True,
+        padding: bool = True,
+        truncation: bool = False,
+        return_tensors: str = "np",
+    ) -> dict[str, np.ndarray]:
+        if truncation:
+            raise ValueError("ONNX tokenization does not allow silent truncation.")
+        if not padding or return_tensors != "np":
+            raise ValueError("ONNX tokenization requires padded NumPy batches.")
+        encodings = self.tokenizer.encode_batch(
+            texts, add_special_tokens=add_special_tokens
+        )
+        max_length = max((len(encoding.ids) for encoding in encodings), default=0)
+        input_ids = np.full(
+            (len(encodings), max_length), self.pad_token_id, dtype=np.int64
+        )
+        attention_mask = np.zeros((len(encodings), max_length), dtype=np.int64)
+        token_type_ids = np.zeros((len(encodings), max_length), dtype=np.int64)
+        for index, encoding in enumerate(encodings):
+            length = len(encoding.ids)
+            input_ids[index, :length] = encoding.ids
+            attention_mask[index, :length] = encoding.attention_mask
+            token_type_ids[index, :length] = encoding.type_ids
+        return {
+            "input_ids": input_ids,
+            "attention_mask": attention_mask,
+            "token_type_ids": token_type_ids,
+        }
 
 
 def container_memory_mb() -> int:
@@ -108,10 +172,10 @@ class EmbeddingBackend:
             return model
 
     def _load_onnx_model(self, model_name: str) -> OnnxEmbeddingModel:
-        """Load the configured quantized ONNX model without initializing PyTorch."""
+        """Load the quantized ONNX model without importing Transformers or PyTorch."""
         import onnxruntime as ort
         from huggingface_hub import hf_hub_download
-        from transformers import AutoTokenizer
+        from tokenizers import Tokenizer
 
         model_path = hf_hub_download(
             repo_id=model_name,
@@ -119,10 +183,28 @@ class EmbeddingBackend:
             cache_dir=str(self.settings.model_cache_path),
             revision=self.settings.onnx_revision,
         )
-        tokenizer = AutoTokenizer.from_pretrained(
-            model_name,
+        tokenizer_path = hf_hub_download(
+            repo_id=model_name,
+            filename="tokenizer.json",
             cache_dir=str(self.settings.model_cache_path),
             revision=self.settings.onnx_revision,
+        )
+        config_path = hf_hub_download(
+            repo_id=model_name,
+            filename="config.json",
+            cache_dir=str(self.settings.model_cache_path),
+            revision=self.settings.onnx_revision,
+        )
+        with open(config_path, encoding="utf-8") as config_file:
+            model_config = json.load(config_file)
+        pad_token_id = model_config.get("pad_token_id")
+        if not isinstance(pad_token_id, int):
+            raise ModelUnavailableError(
+                f"ONNX model '{model_name}' must define an integer pad_token_id."
+            )
+        tokenizer = OnnxTokenizer(
+            Tokenizer.from_file(tokenizer_path),
+            pad_token_id,
         )
         session_options = ort.SessionOptions()
         session_options.intra_op_num_threads = 1
