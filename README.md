@@ -110,8 +110,9 @@ The API request accepts `text_a`, `text_b`, optional sentence/post arrays named
 The response contains the weighted score, five-star rating, Hebrew category,
 TF-IDF and semantic scores, coverage, top aligned segments, unmatched segments,
 entity differences, optional NLI labels, and the disclaimer.
-Star labels are discrete and explicit: התאמה נמוכה מאוד, התאמה נמוכה,
-התאמה בינונית, התאמה גבוהה, and התאמה גבוהה מאוד.
+The five-star meter uses these score bands: עד 10%, מעל 10% ועד 20%,
+מעל 20% ועד 30%, מעל 30% ועד 50%, and מעל 50% ועד 100%. A score exactly on
+a boundary stays in the lower band.
 
 ## Calibration
 
